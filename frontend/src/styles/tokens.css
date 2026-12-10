@@ -1,0 +1,60 @@
+/*
+ * TalentEdge Infinity ERP — Centralized Design Tokens
+ * Derived from the TalentEdge Infinity ERP visual identity reference.
+ * Update values here to propagate brand or theme adjustments across the app.
+ */
+
+:root {
+  /* Core Brand Palette */
+  --te-primary-navy: #082850;
+  --te-primary-navy-hover: #0d3566;
+  --te-primary-navy-soft: #103766;
+  --te-brand-teal: #12a6a0;
+  --te-brand-teal-hover: #0f8f8a;
+  --te-deep-teal: #087f84;
+  --te-light-aqua: #d7f0ed;
+  --te-light-aqua-soft: #ebf8f6;
+
+  /* Neutrals & Surfaces */
+  --te-app-bg: #f5f8fa;
+  --te-surface: #ffffff;
+  --te-surface-muted: #f8fafc;
+  --te-text-primary: #17324d;
+  --te-text-secondary: #64748b;
+  --te-text-muted: #94a3b8;
+  --te-text-inverse: #ffffff;
+  --te-border: #dce5ea;
+  --te-border-strong: #c5d3dc;
+
+  /* Functional Status Colours (used sparingly for operational states) */
+  --te-status-success-text: #166534;
+  --te-status-success-bg: #dcfce7;
+  --te-status-success-border: #bbf7d0;
+
+  --te-status-warning-text: #92400e;
+  --te-status-warning-bg: #fef3c7;
+  --te-status-warning-border: #fde68a;
+
+  --te-status-danger-text: #991b1b;
+  --te-status-danger-bg: #fee2e2;
+  --te-status-danger-border: #fecaca;
+
+  --te-status-info-text: #087f84;
+  --te-status-info-bg: #d7f0ed;
+  --te-status-info-border: #a7e0da;
+
+  /* Typography */
+  --te-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    sans-serif;
+
+  /* Layout & Spacing */
+  --te-sidebar-width: 260px;
+  --te-header-height: 64px;
+  --te-radius-sm: 6px;
+  --te-radius-md: 8px;
+  --te-radius-lg: 12px;
+
+  /* Elevation (subtle, crisp, non-decorative) */
+  --te-shadow-xs: 0 1px 2px rgba(8, 40, 80, 0.04);
+  --te-shadow-sm: 0 1px 3px rgba(8, 40, 80, 0.06), 0 1px 2px rgba(8, 40, 80, 0.04);
+}

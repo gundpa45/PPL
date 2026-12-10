@@ -1,0 +1,72 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+@theme inline {
+  --color-primary-navy: var(--te-primary-navy);
+  --color-primary-navy-hover: var(--te-primary-navy-hover);
+  --color-brand-teal: var(--te-brand-teal);
+  --color-brand-teal-hover: var(--te-brand-teal-hover);
+  --color-deep-teal: var(--te-deep-teal);
+  --color-light-aqua: var(--te-light-aqua);
+  --color-light-aqua-soft: var(--te-light-aqua-soft);
+
+  --color-app-bg: var(--te-app-bg);
+  --color-surface: var(--te-surface);
+  --color-surface-muted: var(--te-surface-muted);
+
+  --color-text-primary: var(--te-text-primary);
+  --color-text-secondary: var(--te-text-secondary);
+  --color-text-muted: var(--te-text-muted);
+
+  --color-border-subtle: var(--te-border);
+  --color-border-strong: var(--te-border-strong);
+
+  --font-sans: var(--te-font-sans);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--te-font-sans);
+    background-color: var(--te-app-bg);
+    color: var(--te-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  * {
+    border-color: var(--te-border);
+  }
+}
+
+/* Reusable semantic utility classes anchored to design tokens */
+@layer components {
+  .te-card {
+    background-color: var(--te-surface);
+    border: 1px solid var(--te-border);
+    border-radius: var(--te-radius-lg);
+    box-shadow: var(--te-shadow-xs);
+  }
+
+  .te-input {
+    width: 100%;
+    background-color: var(--te-surface);
+    color: var(--te-text-primary);
+    border: 1px solid var(--te-border);
+    border-radius: var(--te-radius-md);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .te-input::placeholder {
+    color: var(--te-text-muted);
+  }
+
+  .te-input:focus {
+    outline: none;
+    border-color: var(--te-brand-teal);
+    box-shadow: 0 0 0 3px rgba(18, 166, 160, 0.15);
+  }
+}
