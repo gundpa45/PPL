@@ -16,11 +16,10 @@ Phase 2 enterprise frontend implementation for the **Production** module of **Ta
 7. **Production Masters** (`/masters/*`) — CRUD & activation management for Operation Master, Routing / Process Master (with step reordering), Work Centre Master, Quality Parameter Master, Defect / Rejection Reason Master, and Status & Downtime Reason Master.
 8. **Reports** (`/reports`) — 8 operational reports with date/order/product/status filters, charts, summary totals, and CSV export.
 
-## Role-Based UI Preview & Backend Boundary
+## Role-Based UI & Live Backend Integration
 
-- A development role preview switcher is available in the top-right user menu (`Production Manager`, `Production Supervisor`, `Operator`, `Quality Inspector`).
-- All mutations currently run against a separated session mock store (`src/services/production/mockDataStore.ts` + `src/services/production/productionApi.ts`).
-- `src/services/apiClient.ts` reads `VITE_API_BASE_URL` for NestJS REST API integration once backend endpoints are published.
+- When `VITE_API_BASE_URL` is set (see `.env.example`, e.g. `http://localhost:4000`), all operations authenticate against the Express + PostgreSQL `/api/v1` backend with HttpOnly session cookies and server-enforced RBAC.
+- When `VITE_API_BASE_URL` is omitted, a development role preview switcher is available in the top-right user menu (`Production Manager`, `Production Supervisor`, `Operator`, `Quality Inspector`) backed by the separated session mock store (`src/services/production/mockDataStore.ts`).
 
 ## Scripts
 

@@ -1,4 +1,4 @@
-import { apiClient, isApiConfigured } from '@/services/apiClient';
+import { ApiRequestError, apiClient, isApiConfigured } from '@/services/apiClient';
 import type {
   DashboardSnapshot,
   DefectReasonMaster,
@@ -14,6 +14,7 @@ import type {
   OrderOperation,
   OrderPriority,
   OrderStatus,
+  OutputTrendPoint,
   ProductionIssue,
   ProductionOrder,
   QualityInspection,
@@ -21,6 +22,8 @@ import type {
   ReworkStatus,
   RoutingMaster,
   RoutingStep,
+  SharedProductReference,
+  SharedSalesOrderReference,
   WorkCentreMaster,
 } from '@/types';
 import { computeRemainingQty } from '@/utils/formatters';
@@ -45,13 +48,12 @@ import {
 } from './mockDataStore';
 
 /**
- * NOTE ON BACKEND INTEGRATION:
- * No NestJS Production endpoints are live in this repository yet.
- * `apiClient` & `isApiConfigured` remain wired for future cutover once endpoint
- * contracts are published. Until then, `USE_MOCK_STORE = true` routes all calls
- * to the separated session mock service below.
+ * BACKEND INTEGRATION:
+ * When VITE_API_BASE_URL is configured, all API calls target the live Express +
+ * PostgreSQL backend (/api/v1). When unset, calls fall back to the separated
+ * session mock store for standalone UI demos.
  */
-const USE_MOCK_STORE = true;
+const USE_MOCK_STORE = !isApiConfigured();
 const REFERENCE_TODAY = '2026-12-09';
 
 // In-memory session state (survives page navigation within the SPA session)
@@ -155,7 +157,19 @@ function recalculateOrderAggregates(orderId: string): void {
   }
 }
 
-export async function getSharedReferences() {
+export async function getSharedReferences(): Promise<{
+  products: SharedProductReference[];
+  salesOrders: SharedSalesOrderReference[];
+}> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        products: SharedProductReference[];
+        salesOrders: SharedSalesOrderReference[];
+      };
+    }>('/references');
+    return res.data.data;
+  }
   await simulateDelay(50);
   return {
     products: SHARED_ERP_PRODUCTS,
@@ -164,10 +178,13 @@ export async function getSharedReferences() {
 }
 
 export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
-  await simulateDelay(120);
-  if (!USE_MOCK_STORE && isApiConfigured()) {
-    // Placeholder for future NestJS dashboard endpoint
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{ data: DashboardSnapshot }>(
+      '/dashboard/snapshot',
+    );
+    return res.data.data;
   }
+  await simulateDelay(120);
 
   const activeOrders = ordersState.filter(
     (o) => o.status === 'Active' || o.status === 'Paused' || o.status === 'Delayed',
@@ -245,6 +262,12 @@ export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
 /* =========================== PRODUCTION ORDERS =========================== */
 
 export async function fetchProductionOrders(): Promise<ProductionOrder[]> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{ data: ProductionOrder[] }>(
+      '/orders?pageSize=200',
+    );
+    return res.data.data;
+  }
   await simulateDelay(100);
   return [...ordersState];
 }
@@ -258,6 +281,27 @@ export async function fetchProductionOrderDetails(orderId: string): Promise<{
   handovers: FinishedGoodsHandover[];
   history: OrderHistoryEvent[];
 } | null> {
+  if (!USE_MOCK_STORE) {
+    try {
+      const res = await apiClient.get<{
+        data: {
+          order: ProductionOrder;
+          materials: OrderMaterialItem[];
+          operations: OrderOperation[];
+          inspections: QualityInspection[];
+          issues: ProductionIssue[];
+          handovers: FinishedGoodsHandover[];
+          history: OrderHistoryEvent[];
+        };
+      }>(`/orders/${orderId}`);
+      return res.data.data;
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.statusCode === 404) {
+        return null;
+      }
+      throw err;
+    }
+  }
   await simulateDelay(100);
   const order = ordersState.find((o) => o.id === orderId);
   if (!order) return null;
@@ -290,6 +334,13 @@ export async function createManualProductionOrder(
   payload: CreateManualOrderPayload,
   createdBy: string,
 ): Promise<ProductionOrder> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: ProductionOrder }>(
+      '/orders/manual',
+      payload,
+    );
+    return res.data.data;
+  }
   await simulateDelay(180);
 
   if (payload.targetQty <= 0 || !Number.isInteger(payload.targetQty)) {
@@ -417,6 +468,13 @@ export async function submitMaterialRequestToScm(
   requestedQty: number,
   requestedBy: string,
 ): Promise<OrderMaterialItem> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: OrderMaterialItem }>(
+      `/orders/${orderId}/materials/${materialId}/requests`,
+      { requestedQty },
+    );
+    return res.data.data;
+  }
   await simulateDelay(150);
   if (requestedQty <= 0) {
     throw new Error('Requested quantity must be greater than zero.');
@@ -451,6 +509,17 @@ export async function submitMaterialRequestToScm(
 /* ========================= PRODUCTION EXECUTION ========================== */
 
 export async function fetchExecutionWorkspaceData() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        orders: ProductionOrder[];
+        operations: OrderOperation[];
+        history: OrderHistoryEvent[];
+        downtimeReasons: DowntimeReasonMaster[];
+      };
+    }>('/execution/workspace');
+    return res.data.data;
+  }
   await simulateDelay(100);
   return {
     orders: [...ordersState],
@@ -467,6 +536,17 @@ export async function transitionOperationStatus(params: {
   remarks: string;
   updatedBy: string;
 }): Promise<OrderOperation> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: OrderOperation }>(
+      `/execution/operations/${params.operationId}/transition`,
+      {
+        action: params.action,
+        reason: params.reason,
+        remarks: params.remarks,
+      },
+    );
+    return res.data.data;
+  }
   await simulateDelay(150);
 
   const op = operationsState.find((item) => item.id === params.operationId);
@@ -545,6 +625,17 @@ export async function recordOperationOutput(params: {
   timestamp: string;
   updatedBy: string;
 }): Promise<OrderOperation> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: OrderOperation }>(
+      `/execution/operations/${params.operationId}/output`,
+      {
+        outputQty: params.outputQty,
+        remarks: params.remarks,
+        timestamp: params.timestamp,
+      },
+    );
+    return res.data.data;
+  }
   await simulateDelay(160);
 
   const op = operationsState.find((item) => item.id === params.operationId);
@@ -598,6 +689,18 @@ export async function recordOperationOutput(params: {
 /* =========================== QUALITY & REWORK ============================ */
 
 export async function fetchQualityWorkspaceData() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        inspections: QualityInspection[];
+        orders: ProductionOrder[];
+        operations: OrderOperation[];
+        qualityParameters: QualityParameterMaster[];
+        defectReasons: DefectReasonMaster[];
+      };
+    }>('/quality/workspace');
+    return res.data.data;
+  }
   await simulateDelay(100);
   return {
     inspections: [...inspectionsState],
@@ -621,6 +724,24 @@ export async function createQualityInspection(params: {
   inspector: string;
   inspectionDate: string;
 }): Promise<QualityInspection> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: QualityInspection }>(
+      '/quality/inspections',
+      {
+        orderId: params.orderId,
+        operationCode: params.operationCode,
+        parameterSummary: params.parameterSummary,
+        inspectedQty: params.inspectedQty,
+        acceptedQty: params.acceptedQty,
+        rejectedQty: params.rejectedQty,
+        reworkQty: params.reworkQty,
+        defectCategory: params.defectCategory,
+        remarks: params.remarks,
+        inspectionDate: params.inspectionDate,
+      },
+    );
+    return res.data.data;
+  }
   await simulateDelay(160);
 
   if (params.inspectedQty <= 0 || !Number.isInteger(params.inspectedQty)) {
@@ -730,6 +851,16 @@ export async function updateReworkAndReinspect(params: {
   reworkRemarks: string;
   reinspectedBy: string;
 }): Promise<QualityInspection> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.patch<{ data: QualityInspection }>(
+      `/quality/inspections/${params.inspectionId}/rework`,
+      {
+        reworkStatus: params.reworkStatus,
+        reworkRemarks: params.reworkRemarks,
+      },
+    );
+    return res.data.data;
+  }
   await simulateDelay(150);
 
   const inspection = inspectionsState.find((q) => q.id === params.inspectionId);
@@ -794,6 +925,17 @@ export async function fetchProductionIssues(): Promise<{
   operations: OrderOperation[];
   downtimeReasons: DowntimeReasonMaster[];
 }> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        issues: ProductionIssue[];
+        orders: ProductionOrder[];
+        operations: OrderOperation[];
+        downtimeReasons: DowntimeReasonMaster[];
+      };
+    }>('/issues/workspace');
+    return res.data.data;
+  }
   await simulateDelay(100);
   return {
     issues: [...issuesState],
@@ -813,6 +955,18 @@ export async function createProductionIssue(params: {
   assignedOwner: string;
   reportedBy: string;
 }): Promise<ProductionIssue> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: ProductionIssue }>('/issues', {
+      orderId: params.orderId,
+      operationCode: params.operationCode,
+      category: params.category,
+      downtimeReason: params.downtimeReason,
+      description: params.description,
+      impact: params.impact,
+      assignedOwner: params.assignedOwner,
+    });
+    return res.data.data;
+  }
   await simulateDelay(150);
 
   if (!params.description.trim()) {
@@ -874,6 +1028,16 @@ export async function updateProductionIssueStatus(params: {
   resolutionRemarks?: string;
   updatedBy: string;
 }): Promise<ProductionIssue> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.patch<{ data: ProductionIssue }>(
+      `/issues/${params.issueId}/status`,
+      {
+        status: params.status,
+        resolutionRemarks: params.resolutionRemarks,
+      },
+    );
+    return res.data.data;
+  }
   await simulateDelay(140);
 
   const issue = issuesState.find((i) => i.id === params.issueId);
@@ -917,6 +1081,15 @@ export async function updateProductionIssueStatus(params: {
 /* ======================== FINISHED GOODS HANDOVER ======================== */
 
 export async function fetchHandoverWorkspaceData() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        handovers: FinishedGoodsHandover[];
+        orders: ProductionOrder[];
+      };
+    }>('/handover/workspace');
+    return res.data.data;
+  }
   await simulateDelay(100);
   return {
     handovers: [...handoversState],
@@ -930,6 +1103,17 @@ export async function submitFinishedGoodsHandover(params: {
   remarks: string;
   submittedBy: string;
 }): Promise<FinishedGoodsHandover> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: FinishedGoodsHandover }>(
+      '/handover',
+      {
+        orderId: params.orderId,
+        handoverQty: params.handoverQty,
+        remarks: params.remarks,
+      },
+    );
+    return res.data.data;
+  }
   await simulateDelay(170);
 
   if (!Number.isInteger(params.handoverQty) || params.handoverQty <= 0) {
@@ -993,6 +1177,20 @@ export async function submitFinishedGoodsHandover(params: {
 /* ========================== PRODUCTION MASTERS =========================== */
 
 export async function fetchAllProductionMasters() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        operations: OperationMaster[];
+        workCentres: WorkCentreMaster[];
+        routings: RoutingMaster[];
+        qualityParameters: QualityParameterMaster[];
+        defectReasons: DefectReasonMaster[];
+        downtimeReasons: DowntimeReasonMaster[];
+        sharedProducts: SharedProductReference[];
+      };
+    }>('/masters');
+    return res.data.data;
+  }
   await simulateDelay(90);
   return {
     operations: [...operationMastersState],
@@ -1008,6 +1206,18 @@ export async function fetchAllProductionMasters() {
 export async function saveOperationMaster(
   item: Omit<OperationMaster, 'id'> & { id?: string },
 ): Promise<OperationMaster> {
+  if (!USE_MOCK_STORE) {
+    const res = item.id
+      ? await apiClient.put<{ data: OperationMaster }>(
+          `/masters/operations/${item.id}`,
+          item,
+        )
+      : await apiClient.post<{ data: OperationMaster }>(
+          '/masters/operations',
+          item,
+        );
+    return res.data.data;
+  }
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Operation Code and Name are required.');
@@ -1026,6 +1236,18 @@ export async function saveOperationMaster(
 export async function saveWorkCentreMaster(
   item: Omit<WorkCentreMaster, 'id'> & { id?: string },
 ): Promise<WorkCentreMaster> {
+  if (!USE_MOCK_STORE) {
+    const res = item.id
+      ? await apiClient.put<{ data: WorkCentreMaster }>(
+          `/masters/work-centres/${item.id}`,
+          item,
+        )
+      : await apiClient.post<{ data: WorkCentreMaster }>(
+          '/masters/work-centres',
+          item,
+        );
+    return res.data.data;
+  }
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Work Centre Code and Name are required.');
@@ -1044,6 +1266,29 @@ export async function saveWorkCentreMaster(
 export async function saveRoutingMaster(
   item: Omit<RoutingMaster, 'id'> & { id?: string },
 ): Promise<RoutingMaster> {
+  if (!USE_MOCK_STORE) {
+    const payload = {
+      code: item.code,
+      productCode: item.productCode,
+      name: item.name,
+      status: item.status,
+      steps: item.steps.map((s) => ({
+        sequence: s.sequence,
+        operationCode: s.operationCode,
+        workCentreCode: s.workCentreCode,
+      })),
+    };
+    const res = item.id
+      ? await apiClient.put<{ data: RoutingMaster }>(
+          `/masters/routings/${item.id}`,
+          payload,
+        )
+      : await apiClient.post<{ data: RoutingMaster }>(
+          '/masters/routings',
+          payload,
+        );
+    return res.data.data;
+  }
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim() || item.steps.length === 0) {
     throw new Error(
@@ -1064,6 +1309,18 @@ export async function saveRoutingMaster(
 export async function saveQualityParameterMaster(
   item: Omit<QualityParameterMaster, 'id'> & { id?: string },
 ): Promise<QualityParameterMaster> {
+  if (!USE_MOCK_STORE) {
+    const res = item.id
+      ? await apiClient.put<{ data: QualityParameterMaster }>(
+          `/masters/quality-parameters/${item.id}`,
+          item,
+        )
+      : await apiClient.post<{ data: QualityParameterMaster }>(
+          '/masters/quality-parameters',
+          item,
+        );
+    return res.data.data;
+  }
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Parameter Code and Name are required.');
@@ -1082,6 +1339,18 @@ export async function saveQualityParameterMaster(
 export async function saveDefectReasonMaster(
   item: Omit<DefectReasonMaster, 'id'> & { id?: string },
 ): Promise<DefectReasonMaster> {
+  if (!USE_MOCK_STORE) {
+    const res = item.id
+      ? await apiClient.put<{ data: DefectReasonMaster }>(
+          `/masters/defect-reasons/${item.id}`,
+          item,
+        )
+      : await apiClient.post<{ data: DefectReasonMaster }>(
+          '/masters/defect-reasons',
+          item,
+        );
+    return res.data.data;
+  }
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Reason Code and Name are required.');
@@ -1100,6 +1369,18 @@ export async function saveDefectReasonMaster(
 export async function saveDowntimeReasonMaster(
   item: Omit<DowntimeReasonMaster, 'id'> & { id?: string },
 ): Promise<DowntimeReasonMaster> {
+  if (!USE_MOCK_STORE) {
+    const res = item.id
+      ? await apiClient.put<{ data: DowntimeReasonMaster }>(
+          `/masters/downtime-reasons/${item.id}`,
+          item,
+        )
+      : await apiClient.post<{ data: DowntimeReasonMaster }>(
+          '/masters/downtime-reasons',
+          item,
+        );
+    return res.data.data;
+  }
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Code and Name are required.');
@@ -1126,6 +1407,12 @@ export async function toggleMasterStatus(
   id: string,
   nextStatus: MasterStatus,
 ): Promise<void> {
+  if (!USE_MOCK_STORE) {
+    await apiClient.patch(`/masters/${masterType}/${id}/status`, {
+      status: nextStatus,
+    });
+    return;
+  }
   await simulateDelay(100);
   const toggle = <T extends { id: string; status: MasterStatus }>(list: T[]): T[] =>
     list.map((item) => (item.id === id ? { ...item, status: nextStatus } : item));
@@ -1141,6 +1428,18 @@ export async function toggleMasterStatus(
 /* =========================== REPORTS WORKSPACE =========================== */
 
 export async function fetchReportsDataset() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        orders: ProductionOrder[];
+        dailyTrend: OutputTrendPoint[];
+        inspections: QualityInspection[];
+        issues: ProductionIssue[];
+        handovers: FinishedGoodsHandover[];
+      };
+    }>('/reports/dataset');
+    return res.data.data;
+  }
   await simulateDelay(110);
   return {
     orders: [...ordersState],

@@ -1,32 +1,91 @@
 import { timingSafeEqual } from "node:crypto";
-import type { Request, Response, NextFunction } from "express";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
+import { ForbiddenError, UnauthorizedError } from "../../errors/app-error.js";
+import type { ProductionPermission } from "../../types/domain.js";
 import { findUserBySession } from "./auth.repository.js";
 import { digestSessionToken } from "./auth.service.js";
 
 export const SESSION_COOKIE = "sid";
 
+function extractSessionToken(request: Request): string | undefined {
+  const authHeader = request.get("authorization");
+  if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+    const bearer = authHeader.slice("Bearer ".length).trim();
+    if (bearer.length > 0) return bearer;
+  }
+
+  const cookieToken = request.cookies?.[SESSION_COOKIE];
+  if (typeof cookieToken === "string" && cookieToken.length > 0) {
+    return cookieToken;
+  }
+
+  return undefined;
+}
+
 export async function requireAuth(
   request: Request,
-  response: Response,
+  _response: Response,
   next: NextFunction,
 ): Promise<void> {
-  const token = request.cookies?.[SESSION_COOKIE];
-  if (typeof token !== "string" || token.length === 0) {
-    response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Authentication required" } });
+  const token = extractSessionToken(request);
+  if (!token) {
+    next(new UnauthorizedError("Authentication required", "UNAUTHENTICATED"));
     return;
   }
 
   try {
     const user = await findUserBySession(digestSessionToken(token));
     if (!user) {
-      response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Authentication required" } });
+      next(new UnauthorizedError("Session is invalid or expired", "UNAUTHENTICATED"));
       return;
     }
     request.user = user;
+    request.sessionToken = token;
     next();
   } catch (error) {
     next(error);
   }
+}
+
+export function requirePermission(permission: ProductionPermission): RequestHandler {
+  return (request, _response, next) => {
+    const user = request.user;
+    if (!user) {
+      next(new UnauthorizedError("Authentication required", "UNAUTHENTICATED"));
+      return;
+    }
+    if (!user.permissions.includes(permission)) {
+      next(
+        new ForbiddenError(
+          `Role '${user.roleLabel}' lacks required permission '${permission}'`,
+          "PERMISSION_DENIED",
+        ),
+      );
+      return;
+    }
+    next();
+  };
+}
+
+export function requireAnyPermission(...permissions: ProductionPermission[]): RequestHandler {
+  return (request, _response, next) => {
+    const user = request.user;
+    if (!user) {
+      next(new UnauthorizedError("Authentication required", "UNAUTHENTICATED"));
+      return;
+    }
+    const allowed = permissions.some((p) => user.permissions.includes(p));
+    if (!allowed) {
+      next(
+        new ForbiddenError(
+          `Role '${user.roleLabel}' lacks required permissions (${permissions.join(" or ")})`,
+          "PERMISSION_DENIED",
+        ),
+      );
+      return;
+    }
+    next();
+  };
 }
 
 export function assertAllowedOrigin(
@@ -35,12 +94,21 @@ export function assertAllowedOrigin(
   next: NextFunction,
 ): void {
   const origin = request.get("origin");
-  const expectedOrigin = request.app.locals.allowedOrigin as string;
+  const allowedOrigins = (request.app.locals.allowedOrigins as string[] | undefined) ?? [];
   const isMutating = !["GET", "HEAD", "OPTIONS"].includes(request.method);
 
-  if (isMutating && origin && !constantTimeStringEqual(origin, expectedOrigin)) {
-    response.status(403).json({ error: { code: "ORIGIN_NOT_ALLOWED", message: "Request origin is not allowed" } });
-    return;
+  if (isMutating && origin) {
+    const isAllowed = allowedOrigins.some((expected) => constantTimeStringEqual(origin, expected));
+    if (!isAllowed) {
+      response.status(403).json({
+        error: {
+          code: "ORIGIN_NOT_ALLOWED",
+          message: "Request origin is not allowed",
+          requestId: request.requestId,
+        },
+      });
+      return;
+    }
   }
   next();
 }

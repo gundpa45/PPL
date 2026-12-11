@@ -8,3 +8,6 @@
 /frontend/.env.*
 !/frontend/.env.example
 
+.neon
+node_modules/
+.env.local

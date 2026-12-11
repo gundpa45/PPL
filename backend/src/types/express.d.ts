@@ -1,9 +1,11 @@
-import type { User } from "../features/auth/auth.types.js";
+import type { AuthenticatedUser } from "./domain.js";
 
 declare global {
   namespace Express {
     interface Request {
-      user?: User;
+      requestId?: string;
+      user?: AuthenticatedUser;
+      sessionToken?: string;
     }
   }
 }

@@ -1,51 +1,96 @@
-# TypeScript / Express / PostgreSQL backend
+# TalentEdge Infinity ERP — Production Module Backend
 
-Backend-only starter API with session-based authentication. Sessions use cryptographically random opaque tokens; only SHA-256 token digests are persisted in PostgreSQL. Passwords are hashed with bcrypt. This is a security-conscious baseline, not a guarantee of immunity from vulnerabilities.
+Industry-grade REST API built with **TypeScript (strict mode)**, **Express 5**, **PostgreSQL (`pg` + strict SQL migrations)**, **Zod validation**, **Pino structured logging**, and **PostgreSQL-enforced RBAC & transactional integrity**.
 
-## Requirements
-
-- Node.js 22.18 or newer
-- PostgreSQL 13 or newer
-
-## Getting started
-
-1. Install dependencies: `npm install`
-2. Create a PostgreSQL database (for example `app_db`).
-3. Copy `.env.example` to `.env` and set `DATABASE_URL` and `CORS_ORIGIN`.
-4. Apply migrations: `npm run db:migrate`
-5. Start the development server: `npm run dev`
-
-The API listens on `http://localhost:4000` by default. `GET /health` checks process availability.
-
-## Authentication API
-
-- `POST /api/auth/register` — JSON `{ "email": "...", "password": "at least 12 characters" }`; creates an account and session.
-- `POST /api/auth/login` — same JSON shape; creates a session.
-- `POST /api/auth/logout` — revokes the current session.
-- `GET /api/auth/me` — returns the authenticated user.
-
-The session is set as an HttpOnly, SameSite=Lax cookie scoped to `/api/auth`; production additionally sets Secure. Browser clients must use credentialed requests and the exact `CORS_ORIGIN` configured on the backend. Unsafe requests from a different browser origin are rejected.
-
-## Folder structure
+## Architecture & Module Layout
 
 ```text
-migrations/                  PostgreSQL SQL migrations
-scripts/                     Migration runner
-src/
-  config/                    Environment validation
-  db/                        PostgreSQL connection pool
-  features/auth/             Auth routes, validation, service, repository
-  middleware/                Request validation and error handling
-  types/                     Express request type extensions
-  utils/                     Logger
-  app.ts                     Express middleware and route composition
-  server.ts                  HTTP startup and graceful shutdown
+backend/
+  migrations/                     Ordered, checksum-verified SQL migrations (001..006)
+  scripts/
+    migrate.ts                    Advisory-locked idempotent migration runner
+    seed.ts                       Idempotent dev/demo ERP seed script
+    db-reset.ts                   Guarded non-production reset utility
+  src/
+    config/                       Zod-validated env config & domain constants
+    db/                           PG pool, transaction helper (withTransaction), SQLSTATE mapper
+    docs/                         OpenAPI 3.1 spec (/api/v1/openapi.json) & HTML docs (/api/v1/docs)
+    errors/                       Typed AppError hierarchy
+    features/
+      auth/                       Session auth (HttpOnly cookie + Bearer), RBAC roles & permissions
+      dashboard/                  KPI summary, status breakdown, output trends, live alerts
+      references/                 Read-only Shared ERP Products, BOMs & Confirmed Sales Orders
+      masters/                    CRUD + activation for all 6 Production-owned masters
+      orders/                     Orders list/filter/sort/paginate, manual release, SCM requests
+      execution/                  Operation state machine + output entry + audit logs
+      quality/                    Quality inspections, defect tracking, rework & reinspection
+      issues/                     Production floor issue reporting & resolution
+      handover/                   Finished goods handover to SCM + SCM receipt updates
+      reports/                    8 operational reports (JSON + RFC-4180 CSV export)
+      health/                     Liveness (/health) & DB readiness (/health/ready)
+      shared/                     Transactional order aggregate & audit-history helpers
+    middleware/                   Request ID, Zod body/query/params validation, rate limiters, errors
+    routes/                       /api/v1 router composition
+  tests/
+    unit/                         Pure business rules, validation schemas, error mappers
+    integration/                  HTTP API tests & live PostgreSQL integration tests
 ```
 
-## Security notes
+## Database Rigor & Integrity Controls
 
-- Keep `.env` and database credentials out of version control; use a secret manager in deployments.
-- Terminate TLS at a trusted proxy and set `NODE_ENV=production`. If deployed behind a proxy, configure Express `trust proxy` to match only your trusted proxy topology before relying on IP-based rate limits.
-- Use a narrowly scoped PostgreSQL role and managed backups; restrict database network access.
-- The included in-memory rate limiter is process-local. Use a shared store (such as Redis) when running multiple instances.
-- Configure monitoring, log retention, dependency updates, and periodic review before production deployment.
+- **Concurrency-safe sequences** (`PO-YYYY-NNNN`, `QC-YYYY-NNNN`, `ISS-YYYY-NNNN`, `FGH-YYYY-NNNN`, `SCM-REQ-NNN`).
+- **Row-level locking** (`SELECT ... FOR UPDATE`) inside ACID transactions for output recording, quality inspection, rework reinspection, and finished goods handover.
+- **Engine-level `CHECK` constraints**:
+  - `produced_qty <= target_qty`
+  - `accepted_qty + rejected_qty <= produced_qty`
+  - `rework_qty <= rejected_qty`
+  - `handed_over_qty <= accepted_qty`
+  - `due_date >= start_date`
+  - Paused operations require a non-empty `pause_reason`; resolved issues require `resolution_remarks` and `resolved_at`.
+- **Triggers & Views**:
+  - Automatic `updated_at` triggers across mutable tables.
+  - Append-only immutability triggers blocking updates on `order_history_events` and `production_output_logs`.
+  - Automatic `material_readiness` synchronization on `order_materials` mutations.
+  - Analytical views `v_order_operational_summary` and `v_daily_output_trend`.
+
+## Quick Start
+
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
+2. Copy `.env.example` to `.env` and configure your PostgreSQL `DATABASE_URL` and `CORS_ORIGIN`.
+3. Create the database in PostgreSQL (for example `talentedge_production`).
+4. Run migrations & seed demo data:
+   ```bash
+   npm run db:migrate
+   npm run db:seed
+   ```
+5. Start the API server:
+   ```bash
+   npm run dev
+   ```
+   - API base: `http://localhost:4000/api/v1`
+   - Docs UI: `http://localhost:4000/api/v1/docs`
+   - OpenAPI JSON: `http://localhost:4000/api/v1/openapi.json`
+   - Health & DB readiness: `GET /health` and `GET /health/ready`
+
+## Seeded ERP Accounts (Development Only)
+
+Default password from `SEED_USER_PASSWORD` (defaults to `TalentEdge@2026!`):
+
+| Email | Role | Department |
+| --- | --- | --- |
+| `r.deshmukh@talentedge-erp.local` | `PRODUCTION_MANAGER` | Production Management |
+| `m.kulkarni@talentedge-erp.local` | `PRODUCTION_SUPERVISOR` | Shop Floor Supervision |
+| `v.pawar@talentedge-erp.local` | `OPERATOR` | Manufacturing Floor |
+| `a.joshi@talentedge-erp.local` | `QUALITY_INSPECTOR` | Quality Assurance |
+
+## Verification Scripts
+
+```bash
+npm run typecheck
+npm run build
+npm run test:unit
+npm test
+```

@@ -1,18 +1,22 @@
 {
-  "name": "typescript-express-postgres-api",
+  "name": "talentedge-production-backend",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Backend API built with TypeScript, Express, and PostgreSQL",
+  "description": "TalentEdge Infinity ERP - Production Module Backend API (TypeScript, Express 5, PostgreSQL)",
   "engines": {
     "node": ">=22.18.0"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node dist/src/server.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:seed": "tsx scripts/seed.ts",
+    "db:reset": "tsx scripts/db-reset.ts",
+    "test": "tsx --import ./tests/setup.ts --test tests/unit/*.test.ts tests/integration/*.test.ts",
+    "test:unit": "tsx --import ./tests/setup.ts --test tests/unit/*.test.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

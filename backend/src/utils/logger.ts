@@ -5,10 +5,12 @@ export const logger = pino({
   level: env.LOG_LEVEL,
   redact: {
     paths: [
-      "req.body",
+      "req.body.password",
+      "req.body.currentPassword",
+      "req.body.newPassword",
       "req.headers.authorization",
       "req.headers.cookie",
-      "res.headers.set-cookie",
+      "res.headers['set-cookie']",
       "err.body",
     ],
     censor: "[REDACTED]",

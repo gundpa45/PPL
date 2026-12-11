@@ -1,4 +1,5 @@
 import { Info } from 'lucide-react';
+import { isApiConfigured } from '@/services/apiClient';
 import { Badge } from './Badge';
 
 interface MockModeNoticeProps {
@@ -6,6 +7,10 @@ interface MockModeNoticeProps {
 }
 
 export function MockModeNotice({ contextNote }: MockModeNoticeProps) {
+  if (isApiConfigured()) {
+    return null;
+  }
+
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-light-aqua bg-light-aqua-soft px-4 py-2.5 text-xs text-deep-teal sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-start gap-2.5 sm:items-center">
@@ -15,7 +20,7 @@ export function MockModeNotice({ contextNote }: MockModeNoticeProps) {
             Development Mock Service Active:
           </strong>{' '}
           {contextNote ||
-            'Actions update local session state for workflow verification and are not committed to PostgreSQL until NestJS APIs are connected.'}
+            'Actions update local session state for workflow verification and are not committed to PostgreSQL until the backend API URL is configured.'}
         </p>
       </div>
       <Badge tone="navy" className="self-start sm:self-auto">

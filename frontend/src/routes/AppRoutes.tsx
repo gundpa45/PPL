@@ -1,6 +1,8 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { LoginScreen } from '@/components/auth/LoginScreen';
 import { ProtectedRoute } from '@/components/common';
+import { useAuth } from '@/context/AuthContext';
 import { ProductionLayout } from '@/layouts/ProductionLayout';
 
 const DashboardPage = lazy(() =>
@@ -67,6 +69,20 @@ function RouteLoadingFallback() {
 }
 
 export function AppRoutes() {
+  const { isApiMode, isAuthenticated, authLoading } = useAuth();
+
+  if (authLoading) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-10">
+        <RouteLoadingFallback />
+      </div>
+    );
+  }
+
+  if (isApiMode && !isAuthenticated) {
+    return <LoginScreen />;
+  }
+
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <Routes>

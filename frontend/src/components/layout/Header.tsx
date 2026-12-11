@@ -4,6 +4,7 @@ import {
   Bell,
   ChevronDown,
   ChevronRight,
+  LogOut,
   Menu,
   Search,
   Shield,
@@ -52,7 +53,13 @@ export function Header({
   onSearchChange,
 }: HeaderProps) {
   const location = useLocation();
-  const { user, isDevelopmentRolePreview, switchPreviewRole } = useAuth();
+  const {
+    user,
+    isApiMode,
+    isDevelopmentRolePreview,
+    switchPreviewRole,
+    logout,
+  } = useAuth();
   const { showToast } = useToast();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -319,10 +326,25 @@ export function Header({
               <div className="mt-3 flex items-start gap-2 rounded-lg bg-surface-muted px-2.5 py-2 text-[11px] text-text-secondary">
                 <Shield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-deep-teal" />
                 <span>
-                  UI controls adapt to the active ERP role; NestJS backend guards
-                  enforce actual authorization.
+                  {isApiMode
+                    ? 'Live PostgreSQL RBAC session active. Permissions are enforced server-side.'
+                    : 'UI controls adapt to the active ERP role; backend guards enforce actual authorization.'}
                 </span>
               </div>
+
+              {isApiMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    void logout();
+                  }}
+                  className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition-colors hover:bg-[#FEE2E2]/40 cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              )}
             </div>
           )}
         </div>
