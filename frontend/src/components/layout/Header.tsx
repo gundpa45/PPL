@@ -4,7 +4,6 @@ import {
   Bell,
   ChevronDown,
   ChevronRight,
-  LogOut,
   Menu,
   Search,
   Shield,
@@ -14,7 +13,6 @@ import { Badge, BrandMark } from '@/components/common';
 import { ROLE_DEFINITIONS, type ProductionRole } from '@/constants/permissions';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import { PRODUCTION_NAV_ITEMS } from '@/routes/navigation';
 import { cn } from '@/utils/cn';
 
 interface HeaderProps {
@@ -26,26 +24,55 @@ interface HeaderProps {
 const SAMPLE_NOTIFICATIONS = [
   {
     id: 'n1',
-    title: 'Overdue Order: PO-2026-0107',
-    detail: '180 units remaining; SS 304 material shortage awaiting SCM issue.',
+    title: 'Order PO-2026-0101: 15 Units Still to Complete',
+    detail: '65 of 80 Precision Steel Brackets completed; 5 units awaiting Quality Check.',
     time: 'Today',
-    link: '/orders/ord-2',
+    link: '/orders/ord-1',
   },
   {
     id: 'n2',
-    title: 'Rework Pending Verification',
-    detail: '14 units across active orders await reinspection in Quality & Rework.',
+    title: 'Quality Check & Repair Updates',
+    detail: '5 brackets need repair and 3 valve housings are ready to Check Again.',
     time: 'Today',
     link: '/quality',
   },
   {
     id: 'n3',
-    title: 'SCM Handover Pending Receipt',
-    detail: 'FGH-2026-0308 (120 units) submitted for SCM warehouse acknowledgement.',
+    title: 'Passed Products Ready for Store',
+    detail: '27 passed units across active orders are ready to send to Store (SCM).',
     time: 'Today',
     link: '/handover',
   },
 ];
+
+function resolveBreadcrumb(pathname: string): Array<{ label: string; to?: string }> {
+  if (pathname === '/') return [{ label: 'Home' }];
+  if (pathname === '/orders') return [{ label: 'My Production Orders' }];
+  if (/^\/orders\/[^/]+/.test(pathname)) {
+    return [
+      { label: 'My Production Orders', to: '/orders' },
+      { label: 'Order Details' },
+    ];
+  }
+  if (pathname.startsWith('/execution')) {
+    return [
+      { label: 'My Production Orders', to: '/orders' },
+      { label: 'Update Production' },
+    ];
+  }
+  if (pathname.startsWith('/quality')) return [{ label: 'Quality Check' }];
+  if (pathname.startsWith('/handover')) return [{ label: 'Send to Store' }];
+  if (pathname.startsWith('/reports')) {
+    return [{ label: 'More' }, { label: 'Reports' }];
+  }
+  if (pathname.startsWith('/masters')) {
+    return [{ label: 'More' }, { label: 'Production Settings' }];
+  }
+  if (pathname.startsWith('/issues')) {
+    return [{ label: 'More' }, { label: 'Production Issues History' }];
+  }
+  return [{ label: 'Home' }];
+}
 
 export function Header({
   onOpenMobileSidebar,
@@ -53,13 +80,7 @@ export function Header({
   onSearchChange,
 }: HeaderProps) {
   const location = useLocation();
-  const {
-    user,
-    isApiMode,
-    isDevelopmentRolePreview,
-    switchPreviewRole,
-    logout,
-  } = useAuth();
+  const { user, isDevelopmentRolePreview, switchPreviewRole } = useAuth();
   const { showToast } = useToast();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -96,26 +117,17 @@ export function Header({
     };
   }, []);
 
-  const activeNav =
-    PRODUCTION_NAV_ITEMS.find((item) =>
-      item.path === '/'
-        ? location.pathname === '/'
-        : location.pathname.startsWith(item.path),
-    ) ?? PRODUCTION_NAV_ITEMS[0];
-
-  const isOrderDetail = /^\/orders\/[^/]+/.test(location.pathname);
-
+  const crumbs = resolveBreadcrumb(location.pathname);
   const showSearch =
-    activeNav.id === 'dashboard' || activeNav.id === 'production-orders';
+    location.pathname === '/' || location.pathname === '/orders';
 
   const handleRoleSwitch = (role: ProductionRole) => {
     switchPreviewRole(role);
     setProfileOpen(false);
     showToast({
       tone: 'info',
-      title: `Switched Preview Role: ${ROLE_DEFINITIONS[role].label}`,
-      description:
-        'UI permissions updated for development verification. Backend RBAC remains the security boundary.',
+      title: `Switched to ${ROLE_DEFINITIONS[role].label}`,
+      description: 'Development preview updated.',
     });
   };
 
@@ -143,33 +155,31 @@ export function Header({
             to="/"
             className="hidden font-medium text-text-secondary hover:text-primary-navy sm:inline"
           >
-            TalentEdge Production
+            Production
           </Link>
-          <ChevronRight
-            className="hidden h-4 w-4 text-text-muted sm:inline"
-            aria-hidden="true"
-          />
-          {isOrderDetail ? (
-            <>
-              <Link
-                to="/orders"
-                className="font-medium text-text-secondary hover:text-primary-navy"
-              >
-                Production Orders
-              </Link>
+          {crumbs.map((crumb, idx) => (
+            <span key={crumb.label} className="flex items-center gap-1.5 min-w-0">
               <ChevronRight
-                className="h-4 w-4 text-text-muted"
+                className={cn(
+                  'h-4 w-4 shrink-0 text-text-muted',
+                  idx === 0 && 'hidden sm:inline',
+                )}
                 aria-hidden="true"
               />
-              <span className="truncate font-semibold text-primary-navy">
-                Order Details
-              </span>
-            </>
-          ) : (
-            <span className="truncate font-semibold text-primary-navy">
-              {activeNav.label}
+              {crumb.to ? (
+                <Link
+                  to={crumb.to}
+                  className="truncate font-medium text-text-secondary hover:text-primary-navy"
+                >
+                  {crumb.label}
+                </Link>
+              ) : (
+                <span className="truncate font-semibold text-primary-navy">
+                  {crumb.label}
+                </span>
+              )}
             </span>
-          )}
+          ))}
         </nav>
       </div>
 
@@ -184,8 +194,8 @@ export function Header({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search order #, product, or SO..."
-              aria-label="Search production records"
+              placeholder="Search order # or product..."
+              aria-label="Search production orders"
               className="te-input h-9 pl-9 pr-3 text-xs"
             />
           </div>
@@ -203,7 +213,7 @@ export function Header({
               'relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle bg-surface text-text-primary transition-colors hover:bg-surface-muted cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-teal',
               notificationsOpen && 'border-brand-teal bg-light-aqua-soft',
             )}
-            aria-label="Operational alerts notifications"
+            aria-label="Reminders and alerts"
             aria-expanded={notificationsOpen}
           >
             <Bell className="h-4.5 w-4.5" />
@@ -217,9 +227,9 @@ export function Header({
             <div className="absolute right-0 mt-2 w-80 rounded-xl border border-border-subtle bg-surface p-3 shadow-lg">
               <div className="flex items-center justify-between border-b border-border-subtle pb-2">
                 <span className="text-sm font-semibold text-primary-navy">
-                  Operational Alerts
+                  Reminders
                 </span>
-                <Badge tone="info">{SAMPLE_NOTIFICATIONS.length} Active</Badge>
+                <Badge tone="info">{SAMPLE_NOTIFICATIONS.length} Today</Badge>
               </div>
               <ul className="mt-2 divide-y divide-border-subtle">
                 {SAMPLE_NOTIFICATIONS.map((item) => (
@@ -248,7 +258,7 @@ export function Header({
           )}
         </div>
 
-        {/* User profile & Dev-only role preview switcher */}
+        {/* User profile & Dev-only switcher */}
         <div className="relative" ref={profileRef}>
           <button
             type="button"
@@ -278,7 +288,7 @@ export function Header({
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 mt-2 w-80 rounded-xl border border-border-subtle bg-surface p-3.5 shadow-lg">
+            <div className="absolute right-0 mt-2 w-76 rounded-xl border border-border-subtle bg-surface p-3.5 shadow-lg">
               <div className="border-b border-border-subtle pb-3">
                 <p className="text-sm font-semibold text-primary-navy">
                   {user.name}
@@ -286,7 +296,6 @@ export function Header({
                 <p className="text-xs text-text-secondary">{user.email}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   <Badge tone="navy">{user.roleLabel}</Badge>
-                  <Badge tone="neutral">{user.department}</Badge>
                 </div>
               </div>
 
@@ -294,7 +303,7 @@ export function Header({
                 <div className="mt-3 space-y-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-primary-navy uppercase tracking-wide">
                     <Users className="h-3.5 w-3.5 text-deep-teal" />
-                    <span>Dev Role Permission Preview</span>
+                    <span>Account Mode (Dev Preview)</span>
                   </div>
                   <div className="grid grid-cols-1 gap-1">
                     {(Object.keys(ROLE_DEFINITIONS) as ProductionRole[]).map(
@@ -326,25 +335,10 @@ export function Header({
               <div className="mt-3 flex items-start gap-2 rounded-lg bg-surface-muted px-2.5 py-2 text-[11px] text-text-secondary">
                 <Shield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-deep-teal" />
                 <span>
-                  {isApiMode
-                    ? 'Live PostgreSQL RBAC session active. Permissions are enforced server-side.'
-                    : 'UI controls adapt to the active ERP role; backend guards enforce actual authorization.'}
+                  Single Production In-charge account handles daily manufacturing,
+                  quality checks, and store handovers.
                 </span>
               </div>
-
-              {isApiMode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    void logout();
-                  }}
-                  className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition-colors hover:bg-[#FEE2E2]/40 cursor-pointer"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Sign Out</span>
-                </button>
-              )}
             </div>
           )}
         </div>

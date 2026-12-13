@@ -1,25 +1,20 @@
 # TalentEdge Infinity ERP — Production Module (Frontend)
 
-Phase 2 enterprise frontend implementation for the **Production** module of **TalentEdge Infinity ERP Solutions**.
+Phase 2.6 simplified UI/UX for small and medium-sized manufacturing companies, designed around one primary **Production In-charge**.
 
-> *"Plan Smarter. Coordinate Better. Deliver with Confidence."*  
-> *"One Platform. Connected Operations. Better Business Management."*
+> *"Simple to understand. Easy to operate."*  
+> *"Plan Smarter. Coordinate Better. Deliver with Confidence."*
 
-## Implemented Sections (Phase 2)
+## Simplified Navigation
 
-1. **Dashboard** (`/`) — 7 KPI cards, order status overview, active production orders, daily output trend chart, orders requiring attention, upcoming due dates, quality alerts, issue summary, and recent activities.
-2. **Production Orders** (`/orders` & `/orders/:orderId`) — Searchable, sortable, paginated listing; controlled temporary manual order release (pre-Planning fallback); comprehensive order detail view with read-only approved BOM, SCM material readiness & requests, operation progress, quality/handover summaries, and chronological history.
-3. **Production Execution** (`/execution`) — Start, Pause (with downtime reason), Resume, Complete operation, Output Entry with remaining-quantity validation (`Remaining = Target - Produced`), Issue Reporting, and activity log.
-4. **Quality & Rework** (`/quality`) — Quality inspection listing and recording (`Accepted + Rejected <= Inspected`), defect categorization, and Rework & Reinspection workflow.
-5. **Production Issues** (`/issues`) — Report, search, filter, view, and resolve production floor issues and downtime events.
-6. **Finished Goods Handover** (`/handover`) — Submit accepted finished goods (including partial handovers) to SCM with quantity validation and SCM receipt status tracking.
-7. **Production Masters** (`/masters/*`) — CRUD & activation management for Operation Master, Routing / Process Master (with step reordering), Work Centre Master, Quality Parameter Master, Defect / Rejection Reason Master, and Status & Downtime Reason Master.
-8. **Reports** (`/reports`) — 8 operational reports with date/order/product/status filters, charts, summary totals, and CSV export.
-
-## Role-Based UI & Live Backend Integration
-
-- When `VITE_API_BASE_URL` is set (see `.env.example`, e.g. `http://localhost:4000`), all operations authenticate against the Express + PostgreSQL `/api/v1` backend with HttpOnly session cookies and server-enforced RBAC.
-- When `VITE_API_BASE_URL` is omitted, a development role preview switcher is available in the top-right user menu (`Production Manager`, `Production Supervisor`, `Operator`, `Quality Inspector`) backed by the separated session mock store (`src/services/production/mockDataStore.ts`).
+1. **Home** (`/`) — Answers *"What do I need to do today?"* with 4 essential summaries, Pending Tasks Today with direct action buttons, and Ongoing Production Orders.
+2. **My Production Orders** (`/orders` & `/orders/:orderId`) — Clean order list and guided 6-step order workflow (`Review Order` → `Update Production` → `Check Product Quality` → `Repair Products if Needed` → `Finish Production` → `Send Accepted Products to Store`), plus direct problem reporting.
+3. **Quality Check** (`/quality`) — Waiting for Inspection, Inspected Products, Needs Repair, and Ready to Check Again (keeping repair completion separate from Check Again acceptance).
+4. **Send to Store** (`/handover`) — Submit quality-accepted products to Store (SCM) with clear quantity availability (`Good Products − Previously Sent`).
+5. **More** — Secondary navigation for:
+   - **Reports** (`/reports`) — 8 operational reports, charts, and CSV export.
+   - **Production Settings** (`/masters/*`) — Work Steps, Product Step Sequences, Work Areas, Quality Check Rules, Defect Reasons, and Stoppage & Status Reasons.
+   - **Production Issues History** (`/issues`) — Track and resolve reported floor problems.
 
 ## Scripts
 

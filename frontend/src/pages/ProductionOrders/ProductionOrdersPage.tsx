@@ -27,7 +27,6 @@ import {
   Textarea,
 } from '@/components/common';
 import {
-  ORDER_ORIGIN_OPTIONS,
   ORDER_PRIORITY_OPTIONS,
   ORDER_STATUS_OPTIONS,
 } from '@/constants/production';
@@ -45,7 +44,7 @@ import type {
   SharedSalesOrderReference,
 } from '@/types';
 import {
-  computeRemainingQty,
+  computeCompletionPercent,
   formatNumber,
   formatShortDate,
   getTodayIsoDate,
@@ -53,16 +52,16 @@ import {
 
 const manualOrderSchema = z
   .object({
-    salesOrderRef: z.string().min(1, 'Select a confirmed Sales Order reference'),
-    productCode: z.string().min(1, 'Select a product reference'),
+    salesOrderRef: z.string().min(1, 'Select a customer Sales Order'),
+    productCode: z.string().min(1, 'Select a product'),
     targetQty: z.coerce
       .number()
       .int('Quantity must be a whole number')
-      .positive('Target quantity must be greater than zero'),
+      .positive('Quantity to make must be greater than zero'),
     startDate: z.string().min(1, 'Start date is required'),
     dueDate: z.string().min(1, 'Due date is required'),
     priority: z.enum(['High', 'Normal', 'Low']),
-    assignedSupervisor: z.string().min(2, 'Supervisor name is required'),
+    assignedSupervisor: z.string().min(2, 'Person in-charge name is required'),
     notes: z.string().optional(),
   })
   .refine((vals) => vals.dueDate >= vals.startDate, {
@@ -89,8 +88,6 @@ export function ProductionOrdersPage() {
   const [statusFilter, setStatusFilter] = useState(
     searchParams.get('status') || 'ALL',
   );
-  const [priorityFilter, setPriorityFilter] = useState('ALL');
-  const [originFilter, setOriginFilter] = useState('ALL');
   const [sortField, setSortField] = useState<SortField>('dueDate');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
@@ -112,7 +109,7 @@ export function ProductionOrdersPage() {
       setSalesOrders(refs.salesOrders);
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : 'Failed to load production orders.',
+        err instanceof Error ? err.message : 'Unable to load production orders.',
       );
     } finally {
       setLoading(false);
@@ -142,11 +139,11 @@ export function ProductionOrdersPage() {
     defaultValues: {
       salesOrderRef: '',
       productCode: '',
-      targetQty: 100,
+      targetQty: 25,
       startDate: getTodayIsoDate(),
       dueDate: getTodayIsoDate(),
       priority: 'Normal',
-      assignedSupervisor: 'Meera Kulkarni',
+      assignedSupervisor: user.name,
       notes: '',
     },
   });
@@ -170,17 +167,11 @@ export function ProductionOrdersPage() {
   }, [watchedSalesOrder, salesOrders, setValue]);
 
   const combinedSearch = (localSearch || headerSearch).trim().toLowerCase();
-  const hasActiveFilters =
-    Boolean(combinedSearch) ||
-    statusFilter !== 'ALL' ||
-    priorityFilter !== 'ALL' ||
-    originFilter !== 'ALL';
+  const hasActiveFilters = Boolean(combinedSearch) || statusFilter !== 'ALL';
 
   const resetAllFilters = () => {
     setLocalSearch('');
     setStatusFilter('ALL');
-    setPriorityFilter('ALL');
-    setOriginFilter('ALL');
     setPage(1);
     setSearchParams({}, { replace: true });
   };
@@ -188,14 +179,11 @@ export function ProductionOrdersPage() {
   const filteredAndSorted = useMemo(() => {
     const filtered = orders.filter((o) => {
       if (statusFilter !== 'ALL' && o.status !== statusFilter) return false;
-      if (priorityFilter !== 'ALL' && o.priority !== priorityFilter) return false;
-      if (originFilter !== 'ALL' && o.origin !== originFilter) return false;
       if (!combinedSearch) return true;
       return (
         o.orderNumber.toLowerCase().includes(combinedSearch) ||
-        o.salesOrderRef.toLowerCase().includes(combinedSearch) ||
-        o.productCode.toLowerCase().includes(combinedSearch) ||
         o.productName.toLowerCase().includes(combinedSearch) ||
+        o.salesOrderRef.toLowerCase().includes(combinedSearch) ||
         o.customerName.toLowerCase().includes(combinedSearch)
       );
     });
@@ -205,15 +193,7 @@ export function ProductionOrdersPage() {
       if (sortField === 'targetQty') return (a.targetQty - b.targetQty) * mul;
       return String(a[sortField]).localeCompare(String(b[sortField])) * mul;
     });
-  }, [
-    orders,
-    statusFilter,
-    priorityFilter,
-    originFilter,
-    combinedSearch,
-    sortField,
-    sortDir,
-  ]);
+  }, [orders, statusFilter, combinedSearch, sortField, sortDir]);
 
   const pagedOrders = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -239,16 +219,14 @@ export function ProductionOrdersPage() {
       reset();
       showToast({
         tone: 'success',
-        title: `Manual Order ${created.orderNumber} Released`,
-        description:
-          'Created in session mock store. Tagged as Manual (Pre-Planning) until Planning integration is live.',
+        title: `Order ${created.orderNumber} Created`,
+        description: 'Ready to review materials and start work.',
       });
     } catch (err) {
       showToast({
         tone: 'error',
         title: 'Unable to Create Order',
-        description:
-          err instanceof Error ? err.message : 'Validation failed.',
+        description: err instanceof Error ? err.message : 'Validation failed.',
       });
     } finally {
       setSubmitting(false);
@@ -260,8 +238,8 @@ export function ProductionOrdersPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Production Orders"
-        description="View Planning-released orders and manage controlled temporary manual orders linked to Sales & CRM and approved BOMs."
+        title="My Production Orders"
+        description="Click any order to view materials, update units made, check quality, or send finished goods to Store."
         actions={
           canCreateManual && (
             <Button
@@ -269,20 +247,21 @@ export function ProductionOrdersPage() {
               leftIcon={<Plus className="h-4 w-4" />}
               onClick={() => setCreateOpen(true)}
             >
-              Create Manual Order
+              New Production Order
             </Button>
           )
         }
       />
 
-      <MockModeNotice contextNote="Showing Planning-released and temporary manual orders from session storage. Sales Order & Product/BOM references are read-only from shared ERP masters." />
+      <MockModeNotice contextNote="Showing sample orders for this session. Open any order to see full materials, work steps, and quality details." />
 
+      {/* Simple Search + Status Filter */}
       <Card>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="lg:col-span-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="sm:col-span-2">
             <Input
               label="Search Orders"
-              placeholder="Order #, Sales Order, Product Code or Name..."
+              placeholder="Search by Order Number, Product Name, or Customer..."
               value={localSearch}
               onChange={(e) => {
                 setLocalSearch(e.target.value);
@@ -292,7 +271,7 @@ export function ProductionOrdersPage() {
             />
           </div>
           <Select
-            label="Production Status"
+            label="Current Status"
             value={statusFilter}
             onChange={(e) => {
               const val = e.target.value;
@@ -310,44 +289,18 @@ export function ProductionOrdersPage() {
               ...ORDER_STATUS_OPTIONS.map((s) => ({ value: s, label: s })),
             ]}
           />
-          <Select
-            label="Priority"
-            value={priorityFilter}
-            onChange={(e) => {
-              setPriorityFilter(e.target.value);
-              setPage(1);
-            }}
-            options={[
-              { value: 'ALL', label: 'All Priorities' },
-              ...ORDER_PRIORITY_OPTIONS.map((p) => ({ value: p, label: p })),
-            ]}
-          />
-          <Select
-            label="Order Source"
-            value={originFilter}
-            onChange={(e) => {
-              setOriginFilter(e.target.value);
-              setPage(1);
-            }}
-            options={[
-              { value: 'ALL', label: 'Planning & Manual' },
-              ...ORDER_ORIGIN_OPTIONS.map((o) => ({
-                value: o,
-                label:
-                  o === 'Planning'
-                    ? 'Planning-Released'
-                    : 'Manual (Pre-Planning)',
-              })),
-            ]}
-          />
         </div>
         {hasActiveFilters && (
           <div className="mt-3 flex items-center justify-between border-t border-border-subtle pt-3 text-xs">
             <span className="text-text-secondary">
-              Showing <strong className="text-primary-navy">{filteredAndSorted.length}</strong> matching order(s)
+              Showing{' '}
+              <strong className="text-primary-navy">
+                {filteredAndSorted.length}
+              </strong>{' '}
+              order(s)
             </span>
             <Button variant="ghost" size="sm" onClick={resetAllFilters}>
-              Clear All Filters
+              Show All Orders
             </Button>
           </div>
         )}
@@ -356,203 +309,170 @@ export function ProductionOrdersPage() {
       {loadError ? (
         <ErrorState message={loadError} onRetry={loadOrders} />
       ) : (
-      <Card noPadding>
-        {loading ? (
-          <div className="p-8 text-center text-sm text-text-secondary">
-            Loading production orders...
-          </div>
-        ) : filteredAndSorted.length === 0 ? (
-          <div className="p-6">
-            <EmptyState
-              icon={<ClipboardList className="h-6 w-6" />}
-              title="No matching production orders"
-              description="Clear or adjust your search and filter criteria to view production orders."
-              action={
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setLocalSearch('');
-                    setStatusFilter('ALL');
-                    setPriorityFilter('ALL');
-                    setOriginFilter('ALL');
-                    setSearchParams({}, { replace: true });
-                  }}
-                >
-                  Reset Filters
-                </Button>
-              }
-            />
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1160px] text-left text-xs">
-                <thead className="border-b border-border-subtle bg-surface-muted font-semibold text-text-secondary">
-                  <tr>
-                    <th className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('orderNumber')}
-                        className="inline-flex items-center gap-1 hover:text-primary-navy cursor-pointer"
-                      >
-                        <span>Production Order #</span>
-                        <ArrowUpDown className="h-3.5 w-3.5" />
-                      </button>
-                    </th>
-                    <th className="px-3 py-3">Source Sales Order</th>
-                    <th className="px-3 py-3">Product Code</th>
-                    <th className="px-3 py-3">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('productName')}
-                        className="inline-flex items-center gap-1 hover:text-primary-navy cursor-pointer"
-                      >
-                        <span>Product Name</span>
-                        <ArrowUpDown className="h-3.5 w-3.5" />
-                      </button>
-                    </th>
-                    <th className="px-3 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('targetQty')}
-                        className="inline-flex items-center gap-1 hover:text-primary-navy cursor-pointer"
-                      >
-                        <span>Target</span>
-                        <ArrowUpDown className="h-3.5 w-3.5" />
-                      </button>
-                    </th>
-                    <th className="px-3 py-3 text-right">Produced</th>
-                    <th className="px-3 py-3 text-right">Accepted</th>
-                    <th className="px-3 py-3 text-right">Rejected</th>
-                    <th className="px-3 py-3 text-right">Remaining</th>
-                    <th className="px-3 py-3">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('dueDate')}
-                        className="inline-flex items-center gap-1 hover:text-primary-navy cursor-pointer"
-                      >
-                        <span>Due Date</span>
-                        <ArrowUpDown className="h-3.5 w-3.5" />
-                      </button>
-                    </th>
-                    <th className="px-3 py-3">Priority</th>
-                    <th className="px-3 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border-subtle">
-                  {pagedOrders.map((order) => {
-                    const remaining = computeRemainingQty(
-                      order.targetQty,
-                      order.producedQty,
-                    );
-                    return (
-                      <tr
-                        key={order.id}
-                        className="transition-colors hover:bg-surface-muted/60"
-                      >
-                        <td className="px-4 py-3 align-top">
-                          <Link
-                            to={`/orders/${order.id}`}
-                            className="font-semibold text-primary-navy hover:text-brand-teal"
-                          >
-                            {order.orderNumber}
-                          </Link>
-                          <div className="mt-1">
-                            <StatusBadge status={order.origin} />
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 align-top">
-                          <p className="font-medium text-text-primary">
-                            {order.salesOrderRef}
-                          </p>
-                          <p className="text-[11px] text-text-secondary truncate max-w-[140px]">
-                            {order.customerName}
-                          </p>
-                        </td>
-                        <td className="px-3 py-3 align-top font-mono text-[11px] text-text-primary">
-                          {order.productCode}
-                        </td>
-                        <td className="px-3 py-3 align-top">
-                          <p className="font-medium text-text-primary">
-                            {order.productName}
-                          </p>
-                          <p className="text-[11px] text-text-secondary">
-                            {order.approvedBomRef} ({order.bomRevision})
-                          </p>
-                        </td>
-                        <td className="px-3 py-3 align-top text-right font-semibold text-primary-navy">
-                          {formatNumber(order.targetQty)}
-                        </td>
-                        <td className="px-3 py-3 align-top text-right font-medium text-text-primary">
-                          {formatNumber(order.producedQty)}
-                        </td>
-                        <td className="px-3 py-3 align-top text-right font-medium text-[#15803D]">
-                          {formatNumber(order.acceptedQty)}
-                        </td>
-                        <td className="px-3 py-3 align-top text-right font-medium text-[#B91C1C]">
-                          {formatNumber(order.rejectedQty)}
-                        </td>
-                        <td className="px-3 py-3 align-top text-right font-semibold text-deep-teal">
-                          {formatNumber(remaining)}
-                        </td>
-                        <td className="px-3 py-3 align-top whitespace-nowrap text-text-secondary">
-                          {formatShortDate(order.dueDate)}
-                        </td>
-                        <td className="px-3 py-3 align-top">
-                          <StatusBadge status={order.priority} />
-                        </td>
-                        <td className="px-3 py-3 align-top">
-                          <StatusBadge status={order.status} />
-                        </td>
-                        <td className="px-4 py-3 align-top text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <Link to={`/orders/${order.id}`}>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                leftIcon={<Eye className="h-3.5 w-3.5" />}
-                              >
-                                Details
-                              </Button>
+        <Card noPadding>
+          {loading ? (
+            <div className="p-8 text-center text-sm text-text-secondary">
+              Loading production orders...
+            </div>
+          ) : filteredAndSorted.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                icon={<ClipboardList className="h-6 w-6" />}
+                title="No matching production orders"
+                description="Try clearing your search or status filter."
+                action={
+                  <Button variant="outline" onClick={resetAllFilters}>
+                    Show All Orders
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead className="border-b border-border-subtle bg-surface-muted text-xs font-semibold text-text-secondary">
+                    <tr>
+                      <th className="px-5 py-3.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('orderNumber')}
+                          className="inline-flex items-center gap-1 hover:text-primary-navy cursor-pointer"
+                        >
+                          <span>Order Number</span>
+                          <ArrowUpDown className="h-3.5 w-3.5" />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('productName')}
+                          className="inline-flex items-center gap-1 hover:text-primary-navy cursor-pointer"
+                        >
+                          <span>Product Name</span>
+                          <ArrowUpDown className="h-3.5 w-3.5" />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('targetQty')}
+                          className="inline-flex items-center gap-1 hover:text-primary-navy cursor-pointer"
+                        >
+                          <span>Quantity to Make</span>
+                          <ArrowUpDown className="h-3.5 w-3.5" />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3.5 text-right">Fully Completed Units</th>
+                      <th className="px-4 py-3.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('dueDate')}
+                          className="inline-flex items-center gap-1 hover:text-primary-navy cursor-pointer"
+                        >
+                          <span>Due Date</span>
+                          <ArrowUpDown className="h-3.5 w-3.5" />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3.5">Current Status</th>
+                      <th className="px-5 py-3.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-subtle">
+                    {pagedOrders.map((order) => {
+                      const pct = computeCompletionPercent(
+                        order.producedQty,
+                        order.targetQty,
+                      );
+                      return (
+                        <tr
+                          key={order.id}
+                          className="transition-colors hover:bg-surface-muted/60"
+                        >
+                          <td className="px-5 py-3.5 align-middle">
+                            <Link
+                              to={`/orders/${order.id}`}
+                              className="font-semibold text-primary-navy hover:text-brand-teal"
+                            >
+                              {order.orderNumber}
                             </Link>
-                            {order.status !== 'Completed' && (
-                              <Link to={`/execution?orderId=${order.id}`}>
+                            <p className="text-xs text-text-secondary">
+                              {order.customerName}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3.5 align-middle">
+                            <p className="font-medium text-text-primary">
+                              {order.productName}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3.5 align-middle text-right font-semibold text-primary-navy">
+                            {formatNumber(order.targetQty)}
+                          </td>
+                          <td className="px-4 py-3.5 align-middle text-right">
+                            <span className="font-semibold text-deep-teal">
+                              {formatNumber(order.producedQty)}
+                            </span>
+                            <span className="ml-1.5 text-xs text-text-secondary">
+                              ({pct}%)
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5 align-middle text-xs text-text-secondary whitespace-nowrap">
+                            {formatShortDate(order.dueDate)}
+                          </td>
+                          <td className="px-4 py-3.5 align-middle">
+                            <StatusBadge status={order.status} />
+                          </td>
+                          <td className="px-5 py-3.5 align-middle text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <Link to={`/orders/${order.id}`}>
                                 <Button
                                   size="sm"
-                                  variant="ghost"
-                                  leftIcon={<PlayCircle className="h-3.5 w-3.5" />}
+                                  variant="outline"
+                                  leftIcon={<Eye className="h-3.5 w-3.5" />}
                                 >
-                                  Execute
+                                  Open Order
                                 </Button>
                               </Link>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                              {order.status !== 'Completed' && (
+                                <Link to={`/execution?orderId=${order.id}`}>
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    leftIcon={
+                                      <PlayCircle className="h-3.5 w-3.5" />
+                                    }
+                                  >
+                                    Update
+                                  </Button>
+                                </Link>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              totalItems={filteredAndSorted.length}
-              onPageChange={setPage}
-            />
-          </>
-        )}
-      </Card>
+              <Pagination
+                page={page}
+                pageSize={pageSize}
+                totalItems={filteredAndSorted.length}
+                onPageChange={setPage}
+              />
+            </>
+          )}
+        </Card>
       )}
 
+      {/* Controlled New Manual Order Modal */}
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="Create Temporary Manual Production Order"
-        subtitle="Controlled fallback until the Production Planning module is active. Tagged distinctly as Manual."
-        maxWidthClass="max-w-2xl"
+        title="Create New Production Order"
+        subtitle="Select the customer Sales Order and product to release a manual production order."
+        maxWidthClass="max-w-xl"
         footer={
           <>
             <Button
@@ -568,7 +488,7 @@ export function ProductionOrdersPage() {
               form="manual-order-form"
               disabled={submitting}
             >
-              {submitting ? 'Releasing Order...' : 'Release Manual Order'}
+              {submitting ? 'Creating...' : 'Create Order'}
             </Button>
           </>
         }
@@ -576,17 +496,12 @@ export function ProductionOrdersPage() {
         <form
           id="manual-order-form"
           onSubmit={handleSubmit(onSubmitManualOrder)}
+          noValidate
           className="space-y-4"
         >
-          <div className="rounded-lg border border-light-aqua bg-light-aqua-soft p-3 text-xs text-deep-teal">
-            <strong className="text-primary-navy">ERP Boundary Note:</strong>{' '}
-            Select from confirmed Sales &amp; CRM orders and shared ERP
-            Product/BOM masters. Approved BOM revision is read-only.
-          </div>
-
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Select
-              label="Confirmed Sales Order (Sales & CRM)"
+              label="Customer Sales Order"
               placeholderOption="Select Sales Order..."
               required
               options={salesOrders.map((so) => ({
@@ -597,12 +512,12 @@ export function ProductionOrdersPage() {
               {...register('salesOrderRef')}
             />
             <Select
-              label="Product Reference (Shared Master)"
+              label="Product to Make"
               placeholderOption="Select Product..."
               required
               options={products.map((p) => ({
                 value: p.productCode,
-                label: `${p.productCode} — ${p.productName}`,
+                label: `${p.productName} (${p.productCode})`,
               }))}
               error={errors.productCode?.message}
               {...register('productCode')}
@@ -613,10 +528,10 @@ export function ProductionOrdersPage() {
             <div className="rounded-lg border border-border-subtle bg-surface-muted p-3 text-xs space-y-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-primary-navy">
-                  Approved BOM: {selectedProductRef.approvedBomRef} (
+                  Approved Material List: {selectedProductRef.approvedBomRef} (
                   {selectedProductRef.bomRevision})
                 </span>
-                <Badge tone="navy">Read-Only BOM Reference</Badge>
+                <Badge tone="navy">Read-Only</Badge>
               </div>
               <p className="text-text-secondary">
                 {selectedProductRef.specifications}
@@ -626,10 +541,11 @@ export function ProductionOrdersPage() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Input
-              label="Target Quantity"
+              label="Quantity to Make"
               type="number"
               min={1}
               step={1}
+              required
               error={errors.targetQty?.message}
               {...register('targetQty')}
             />
@@ -643,7 +559,8 @@ export function ProductionOrdersPage() {
               {...register('priority')}
             />
             <Input
-              label="Assigned Supervisor"
+              label="Person In-charge"
+              required
               error={errors.assignedSupervisor?.message}
               {...register('assignedSupervisor')}
             />
@@ -653,20 +570,22 @@ export function ProductionOrdersPage() {
             <Input
               label="Start Date"
               type="date"
+              required
               error={errors.startDate?.message}
               {...register('startDate')}
             />
             <Input
               label="Due Date"
               type="date"
+              required
               error={errors.dueDate?.message}
               {...register('dueDate')}
             />
           </div>
 
           <Textarea
-            label="Release Remarks / Justification"
-            placeholder="Reason for manual release prior to Planning module integration..."
+            label="Notes (Optional)"
+            placeholder="Any special instructions for this order..."
             {...register('notes')}
           />
         </form>

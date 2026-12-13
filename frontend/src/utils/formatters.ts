@@ -47,7 +47,8 @@ export function computeRemainingQty(targetQty: number, producedQty: number): num
 
 export function computeCompletionPercent(produced: number, planned: number): number {
   if (planned <= 0) return 0;
-  return Math.min(100, Math.round((produced / planned) * 100));
+  const clamped = Math.min(planned, Math.max(0, produced));
+  return Number(((clamped / planned) * 100).toFixed(2));
 }
 
 export function getTodayIsoDate(): string {

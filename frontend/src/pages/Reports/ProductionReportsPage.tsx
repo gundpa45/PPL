@@ -51,43 +51,43 @@ type ReportType =
 const REPORT_OPTIONS: Array<{ id: ReportType; label: string; summary: string }> = [
   {
     id: 'order-wise',
-    label: '1. Order-wise Production Report',
-    summary: 'Target, produced, remaining, and status breakdown across orders.',
+    label: '1. Order Progress Report',
+    summary: 'Quantity to make, fully completed units, units still to complete, and status across orders.',
   },
   {
     id: 'daily-output',
-    label: '2. Daily Production Output Report',
-    summary: 'Daily planned vs. actual produced units across manufacturing days.',
+    label: '2. Daily Production Progress Report',
+    summary: 'Daily target vs. actual units completed across manufacturing days.',
   },
   {
     id: 'accepted-rejected',
-    label: '3. Accepted vs Rejected Quantity Report',
-    summary: 'Quality acceptance and rejection yield per production order.',
+    label: '3. Passed vs Failed Quality Check Report',
+    summary: 'Quality acceptance and failure quantities per production order.',
   },
   {
     id: 'completion',
-    label: '4. Production Completion Report',
-    summary: 'Completed orders and finished goods handover quantities to SCM.',
+    label: '4. Finished Production Report',
+    summary: 'Completed orders and accepted quantities sent to Store (SCM).',
   },
   {
     id: 'pending-orders',
-    label: '5. Pending Production Orders Report',
-    summary: 'Orders not yet completed (Pending, Active, Paused, Delayed).',
+    label: '5. Ongoing & Pending Orders Report',
+    summary: 'Orders still in progress, paused, delayed, or waiting to start.',
   },
   {
     id: 'issues-downtime',
-    label: '6. Production Issue & Downtime Report',
-    summary: 'Downtime reasons, floor issues, impact, and resolution status.',
+    label: '6. Problems & Stoppage Report',
+    summary: 'Reported floor problems, stoppage reasons, urgency, and resolution status.',
   },
   {
     id: 'quality-inspection',
-    label: '7. Quality Inspection Report',
-    summary: 'Detailed inspection records by parameter, inspector, and result.',
+    label: '7. Quality Check Report',
+    summary: 'Detailed quality check records by rule, date, and result.',
   },
   {
     id: 'rework-summary',
-    label: '8. Rework Summary Report',
-    summary: 'Rework quantities, defect categories, and reinspection outcomes.',
+    label: '8. Repair Summary Report',
+    summary: 'Defective quantities marked for repair, defect reasons, and Check Again results.',
   },
 ];
 
@@ -344,8 +344,8 @@ export function ProductionReportsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Production Reports"
-        description="Operational manufacturing, quality, rework, completion, and issue/downtime reports with CSV export."
+        title="Reports"
+        description="View detailed charts, production output summaries, quality results, and export CSV tables."
         actions={
           <Button
             variant="primary"
@@ -478,9 +478,9 @@ export function ProductionReportsPage() {
                   <tr>
                     <th className="px-4 py-3">Order #</th>
                     <th className="px-3 py-3">Product</th>
-                    <th className="px-3 py-3 text-right">Target</th>
-                    <th className="px-3 py-3 text-right">Produced</th>
-                    <th className="px-3 py-3 text-right">Remaining</th>
+                    <th className="px-3 py-3 text-right">Quantity to Make</th>
+                    <th className="px-3 py-3 text-right">Fully Completed Units</th>
+                    <th className="px-3 py-3 text-right">Units Still to Complete</th>
                     <th className="px-3 py-3">Due Date</th>
                     <th className="px-4 py-3 text-right">Status</th>
                   </tr>
@@ -586,10 +586,10 @@ export function ProductionReportsPage() {
                   <tr>
                     <th className="px-4 py-3">Order #</th>
                     <th className="px-3 py-3">Product</th>
-                    <th className="px-3 py-3 text-right">Produced</th>
-                    <th className="px-3 py-3 text-right">Accepted</th>
-                    <th className="px-3 py-3 text-right">Rejected</th>
-                    <th className="px-4 py-3 text-right">Acceptance Yield</th>
+                    <th className="px-3 py-3 text-right">Fully Completed</th>
+                    <th className="px-3 py-3 text-right">Passed Quality Check</th>
+                    <th className="px-3 py-3 text-right">Failed Quality Check</th>
+                    <th className="px-4 py-3 text-right">Pass Rate</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle">
@@ -683,9 +683,9 @@ export function ProductionReportsPage() {
                   <tr>
                     <th className="px-4 py-3">Order #</th>
                     <th className="px-3 py-3">Product</th>
-                    <th className="px-3 py-3 text-right">Target</th>
-                    <th className="px-3 py-3 text-right">Produced</th>
-                    <th className="px-3 py-3 text-right">Remaining</th>
+                    <th className="px-3 py-3 text-right">Quantity to Make</th>
+                    <th className="px-3 py-3 text-right">Fully Completed Units</th>
+                    <th className="px-3 py-3 text-right">Units Still to Complete</th>
                     <th className="px-3 py-3">Due Date</th>
                     <th className="px-4 py-3 text-right">Status</th>
                   </tr>
@@ -764,11 +764,11 @@ export function ProductionReportsPage() {
                   <tr>
                     <th className="px-4 py-3">Inspection #</th>
                     <th className="px-3 py-3">Order #</th>
-                    <th className="px-3 py-3">Operation</th>
-                    <th className="px-3 py-3 text-right">Inspected</th>
-                    <th className="px-3 py-3 text-right">Accepted</th>
-                    <th className="px-3 py-3 text-right">Rejected</th>
-                    <th className="px-3 py-3">Inspector &amp; Date</th>
+                    <th className="px-3 py-3">Work Step</th>
+                    <th className="px-3 py-3 text-right">Units Checked</th>
+                    <th className="px-3 py-3 text-right">Passed</th>
+                    <th className="px-3 py-3 text-right">Failed</th>
+                    <th className="px-3 py-3">Checked By &amp; Date</th>
                     <th className="px-4 py-3 text-right">Status</th>
                   </tr>
                 </thead>

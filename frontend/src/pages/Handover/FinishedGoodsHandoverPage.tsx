@@ -67,7 +67,7 @@ export function FinishedGoodsHandoverPage() {
       setLoadError(
         err instanceof Error
           ? err.message
-          : 'Unable to load finished goods handover records.',
+          : 'Unable to load Send to Store records.',
       );
     } finally {
       setLoading(false);
@@ -85,16 +85,16 @@ export function FinishedGoodsHandoverPage() {
 
   const summaryTotals = useMemo(() => {
     const totalAccepted = orders.reduce((sum, o) => sum + o.acceptedQty, 0);
-    const totalHandedOver = orders.reduce((sum, o) => sum + o.handedOverQty, 0);
-    const totalAvailable = Math.max(0, totalAccepted - totalHandedOver);
-    const pendingReceiptCount = handovers.filter(
+    const totalSent = orders.reduce((sum, o) => sum + o.handedOverQty, 0);
+    const totalAvailable = Math.max(0, totalAccepted - totalSent);
+    const waitingReceipt = handovers.filter(
       (h) => h.scmReceiptStatus !== 'Received by SCM',
     ).length;
     return {
       totalAccepted,
-      totalHandedOver,
+      totalSent,
       totalAvailable,
-      pendingReceiptCount,
+      waitingReceipt,
     };
   }, [orders, handovers]);
 
@@ -103,16 +103,16 @@ export function FinishedGoodsHandoverPage() {
     [orders, orderId],
   );
 
-  const availableAccepted = selectedOrder
+  const availableGoodProducts = selectedOrder
     ? Math.max(0, selectedOrder.acceptedQty - selectedOrder.handedOverQty)
     : 0;
 
   useEffect(() => {
     if (selectedOrder) {
-      setHandoverQty(String(Math.max(0, availableAccepted)));
+      setHandoverQty(String(Math.max(0, availableGoodProducts)));
       setFormError(null);
     }
-  }, [selectedOrder, availableAccepted]);
+  }, [selectedOrder, availableGoodProducts]);
 
   const filteredHandovers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -140,17 +140,17 @@ export function FinishedGoodsHandoverPage() {
   const validateAndRequestConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOrder) {
-      setFormError('Select an eligible Production Order.');
+      setFormError('Choose an order with good products available.');
       return;
     }
     const qty = Number(handoverQty);
     if (!Number.isInteger(qty) || qty <= 0) {
-      setFormError('Quantity to hand over must be a positive whole number.');
+      setFormError('Quantity to send must be a positive whole number.');
       return;
     }
-    if (qty > availableAccepted) {
+    if (qty > availableGoodProducts) {
       setFormError(
-        `Handover quantity (${qty}) cannot exceed available accepted quantity (${availableAccepted}).`,
+        `Quantity to send (${qty}) cannot exceed Good Products Available (${availableGoodProducts}).`,
       );
       return;
     }
@@ -174,8 +174,8 @@ export function FinishedGoodsHandoverPage() {
       setRemarks('');
       showToast({
         tone: 'success',
-        title: `Handover ${created.handoverRef} Submitted`,
-        description: `${created.currentHandoverQty} ${created.uom} sent for SCM finished goods receipt.`,
+        title: `Sent to Store (${created.handoverRef})`,
+        description: `${created.currentHandoverQty} ${created.uom} sent for Store (SCM) confirmation.`,
       });
       await loadData();
     } catch (err) {
@@ -193,8 +193,8 @@ export function FinishedGoodsHandoverPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Finished Goods Handover"
-        description="Submit accepted finished goods from Production to Supply Chain Management (SCM) for warehouse receipt."
+        title="Send to Store"
+        description="Send quality-checked good products from Production to Store (SCM) so Store can add them into finished-goods stock."
         actions={
           canSubmitHandover && (
             <Button
@@ -206,19 +206,19 @@ export function FinishedGoodsHandoverPage() {
                 setFormOpen(true);
               }}
             >
-              Submit Handover to SCM
+              Send Products to Store
             </Button>
           )
         }
       />
 
-      <MockModeNotice contextNote="Handover submissions update session state and await SCM finished-goods receipt. Production never modifies SCM inventory directly." />
+      <MockModeNotice contextNote="Only good products that passed Quality Check can be sent. Store (SCM) confirms actual stock receipt." />
 
-      {/* Quantity Availability Summary Strip */}
+      {/* Simple Summary Cards */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         <div className="te-card border-l-4 border-l-[#15803D] p-4">
           <p className="text-xs font-medium text-text-secondary">
-            Total Accepted Units
+            Passed Quality Check
           </p>
           <p className="mt-1 text-2xl font-bold text-[#15803D]">
             {formatNumber(summaryTotals.totalAccepted)}
@@ -226,15 +226,15 @@ export function FinishedGoodsHandoverPage() {
         </div>
         <div className="te-card border-l-4 border-l-primary-navy p-4">
           <p className="text-xs font-medium text-text-secondary">
-            Previously Handed Over
+            Previously Sent to Store
           </p>
           <p className="mt-1 text-2xl font-bold text-primary-navy">
-            {formatNumber(summaryTotals.totalHandedOver)}
+            {formatNumber(summaryTotals.totalSent)}
           </p>
         </div>
         <div className="te-card border-l-4 border-l-brand-teal bg-light-aqua-soft/40 p-4">
           <p className="text-xs font-medium text-deep-teal">
-            Available for Handover (Accepted − Handed Over)
+            Good Products Available Now
           </p>
           <p className="mt-1 text-2xl font-bold text-primary-navy">
             {formatNumber(summaryTotals.totalAvailable)}
@@ -242,36 +242,36 @@ export function FinishedGoodsHandoverPage() {
         </div>
         <div className="te-card border-l-4 border-l-[#D97706] p-4">
           <p className="text-xs font-medium text-text-secondary">
-            Awaiting SCM Receipt
+            Waiting Store Confirmation
           </p>
           <p className="mt-1 text-2xl font-bold text-primary-navy">
-            {formatNumber(summaryTotals.pendingReceiptCount)}
+            {formatNumber(summaryTotals.waitingReceipt)}
           </p>
         </div>
       </div>
 
-      {/* Strict SCM Ownership Banner */}
+      {/* Store Ownership Note */}
       <div className="flex items-start gap-3 rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">
         <Layers className="mt-0.5 h-4 w-4 shrink-0 text-deep-teal" />
         <div>
           <p className="font-semibold text-primary-navy">
-            SCM Integration Rule &amp; Eligible Quantities
+            Store (SCM) Confirms Final Stock
           </p>
           <p className="mt-0.5">
-            Available for Handover = Accepted Quantity − Previously Handed-over
-            Quantity. Partial handovers are supported, and SCM completes the
-            final inventory stock-in transaction upon receipt.
+            Good Products Available = Good Products − Previously Sent Quantity.
+            You can send partial batches anytime; Store (SCM) records the final
+            finished-goods stock entry upon receipt.
           </p>
         </div>
       </div>
 
-      {/* Filters */}
+      {/* Search & Filter */}
       <Card>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <Input
               label="Search Handovers"
-              placeholder="Handover Ref, Production Order #, Product, or SCM GRN..."
+              placeholder="Search by Reference, Order Number, or Product..."
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
@@ -281,26 +281,25 @@ export function FinishedGoodsHandoverPage() {
             />
           </div>
           <Select
-            label="SCM Receipt Status"
+            label="Handover Status"
             value={statusFilter}
             onChange={(e) => {
               setStatusFilter(e.target.value);
               setPage(1);
             }}
             options={[
-              { value: 'ALL', label: 'All Receipt Statuses' },
-              { value: 'Pending SCM Receipt', label: 'Pending SCM Receipt' },
+              { value: 'ALL', label: 'All Statuses' },
+              { value: 'Pending SCM Receipt', label: 'Waiting Store Receipt' },
               { value: 'Partially Received', label: 'Partially Received' },
-              { value: 'Received by SCM', label: 'Received by SCM' },
+              { value: 'Received by SCM', label: 'Received by Store (SCM)' },
             ]}
           />
         </div>
       </Card>
 
-      {/* Handover Listing */}
+      {/* Handover History */}
       <Card
-        title="Finished Goods Handover History"
-        subtitle="Chronological handovers submitted to SCM"
+        title="Sent to Store History"
         noPadding
       >
         {loading ? (
@@ -311,27 +310,24 @@ export function FinishedGoodsHandoverPage() {
           <div className="p-6">
             <EmptyState
               icon={<PackageCheck className="h-6 w-6" />}
-              title="No handover records found"
-              description="Submit accepted finished goods from an eligible production order to view handovers here."
+              title="No handovers found"
+              description="Send good products from an eligible order to see handovers here."
             />
           </div>
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[960px] text-left text-xs">
+              <table className="w-full min-w-[880px] text-left text-xs">
                 <thead className="border-b border-border-subtle bg-surface-muted font-semibold text-text-secondary">
                   <tr>
-                    <th className="px-4 py-3">Handover Ref</th>
+                    <th className="px-4 py-3">Reference</th>
                     <th className="px-3 py-3">Production Order</th>
                     <th className="px-3 py-3">Product</th>
-                    <th className="px-3 py-3 text-right">Accepted Qty</th>
-                    <th className="px-3 py-3 text-right">
-                      Previously Handed Over
-                    </th>
-                    <th className="px-3 py-3 text-right">Current Handover</th>
-                    <th className="px-3 py-3">Handover Date</th>
-                    <th className="px-3 py-3">Submitted By</th>
-                    <th className="px-4 py-3 text-right">SCM Receipt Status</th>
+                    <th className="px-3 py-3 text-right">Passed Quality Check</th>
+                    <th className="px-3 py-3 text-right">Previously Sent</th>
+                    <th className="px-3 py-3 text-right">Quantity Sent</th>
+                    <th className="px-3 py-3">Date</th>
+                    <th className="px-4 py-3 text-right">Handover Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle">
@@ -348,13 +344,8 @@ export function FinishedGoodsHandoverPage() {
                           {ho.orderNumber}
                         </Link>
                       </td>
-                      <td className="px-3 py-3">
-                        <p className="font-medium text-text-primary">
-                          {ho.productName}
-                        </p>
-                        <p className="font-mono text-[11px] text-text-secondary">
-                          {ho.productCode}
-                        </p>
+                      <td className="px-3 py-3 font-medium text-text-primary">
+                        {ho.productName}
                       </td>
                       <td className="px-3 py-3 text-right font-medium text-[#15803D]">
                         {formatNumber(ho.acceptedQty)}
@@ -367,9 +358,6 @@ export function FinishedGoodsHandoverPage() {
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-text-secondary">
                         {formatShortDate(ho.handoverDate)}
-                      </td>
-                      <td className="px-3 py-3 text-text-primary">
-                        {ho.submittedBy}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <StatusBadge status={ho.scmReceiptStatus} />
@@ -394,12 +382,12 @@ export function FinishedGoodsHandoverPage() {
         )}
       </Card>
 
-      {/* Handover Form Modal */}
+      {/* Send to Store Modal */}
       <Modal
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title="Submit Finished Goods Handover to SCM"
-        subtitle="Only accepted, un-transferred units are eligible for handover"
+        title="Send Good Products to Store"
+        subtitle="Only quality-accepted products can be sent to Store."
         maxWidthClass="max-w-lg"
         footer={
           <>
@@ -416,7 +404,7 @@ export function FinishedGoodsHandoverPage() {
               form="handover-submit-form"
               disabled={submitting}
             >
-              Review &amp; Submit Handover
+              Send to Store
             </Button>
           </>
         }
@@ -437,7 +425,7 @@ export function FinishedGoodsHandoverPage() {
           )}
 
           <Select
-            label="Eligible Production Order"
+            label="Production Order"
             required
             value={orderId}
             onChange={(e) => setOrderId(e.target.value)}
@@ -450,24 +438,22 @@ export function FinishedGoodsHandoverPage() {
           {selectedOrder && (
             <div className="grid grid-cols-3 gap-3 rounded-lg border border-border-subtle bg-surface-muted p-3 text-xs">
               <div>
-                <span className="text-text-secondary">Total Accepted</span>
+                <span className="text-text-secondary">Good Products</span>
                 <p className="mt-0.5 font-bold text-[#15803D]">
                   {formatNumber(selectedOrder.acceptedQty)} {selectedOrder.uom}
                 </p>
               </div>
               <div>
-                <span className="text-text-secondary">
-                  Previously Handed Over
-                </span>
+                <span className="text-text-secondary">Previously Sent</span>
                 <p className="mt-0.5 font-bold text-primary-navy">
                   {formatNumber(selectedOrder.handedOverQty)}{' '}
                   {selectedOrder.uom}
                 </p>
               </div>
               <div>
-                <span className="text-text-secondary">Available Now</span>
+                <span className="text-text-secondary">Available to Send</span>
                 <p className="mt-0.5 font-bold text-deep-teal">
-                  {formatNumber(availableAccepted)} {selectedOrder.uom}
+                  {formatNumber(availableGoodProducts)} {selectedOrder.uom}
                 </p>
               </div>
             </div>
@@ -476,15 +462,11 @@ export function FinishedGoodsHandoverPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input
               label="Product"
-              value={
-                selectedOrder
-                  ? `${selectedOrder.productCode} · ${selectedOrder.productName}`
-                  : ''
-              }
+              value={selectedOrder ? selectedOrder.productName : ''}
               disabled
             />
             <Input
-              label={`Quantity to Hand Over (Max ${availableAccepted})`}
+              label={`Quantity to Send (Max ${availableGoodProducts})`}
               type="number"
               min={1}
               step={1}
@@ -497,25 +479,16 @@ export function FinishedGoodsHandoverPage() {
             />
           </div>
 
-          <Input
-            label="Submitted By"
-            value={`${user.name} (${user.roleLabel})`}
-            disabled
-          />
-
           <Textarea
-            label="Handover & Packaging Remarks"
-            placeholder="Pallet count, staging bay, or partial handover notes for SCM..."
+            label="Notes for Store (Optional)"
+            placeholder="e.g. Pallet count or staging area..."
             value={remarks}
             onChange={(e) => setRemarks(e.target.value)}
           />
 
           <div className="flex items-center gap-2 text-[11px] text-text-secondary">
-            <Badge tone="info">SCM Action Required</Badge>
-            <span>
-              SCM warehouse will acknowledge receipt and update finished-goods
-              stock.
-            </span>
+            <Badge tone="info">Store Confirmation</Badge>
+            <span>Store (SCM) will confirm receipt and update stock.</span>
           </div>
         </form>
       </Modal>
@@ -525,18 +498,17 @@ export function FinishedGoodsHandoverPage() {
         onCancel={() => setConfirmOpen(false)}
         onConfirm={handleConfirmHandover}
         isSubmitting={submitting}
-        title="Confirm Finished Goods Handover"
-        confirmLabel="Submit to SCM"
+        title="Confirm Send to Store"
+        confirmLabel="Confirm & Send"
         message={
           selectedOrder ? (
             <p>
-              Submit{' '}
+              Send{' '}
               <strong>
                 {handoverQty} {selectedOrder.uom}
               </strong>{' '}
               of <strong>{selectedOrder.productName}</strong> from{' '}
-              <strong>{selectedOrder.orderNumber}</strong> to SCM for finished
-              goods receipt?
+              <strong>{selectedOrder.orderNumber}</strong> to Store (SCM)?
             </p>
           ) : null
         }

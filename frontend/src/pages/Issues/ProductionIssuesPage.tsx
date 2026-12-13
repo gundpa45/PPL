@@ -247,8 +247,8 @@ export function ProductionIssuesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Production Issues"
-        description="Report, assign, and resolve shop floor delays, tooling faults, material holds, and downtime events."
+        title="Production Issues History"
+        description="Track and resolve problems reported from Production Orders or shop floor updates."
         actions={
           canReport && (
             <Button
@@ -259,13 +259,13 @@ export function ProductionIssuesPage() {
                 setCreateOpen(true);
               }}
             >
-              Report New Issue
+              Report a Problem
             </Button>
           )
         }
       />
 
-      <MockModeNotice contextNote="Issue reporting and resolution updates are synced with Production Orders and Dashboard alerts in session storage." />
+      <MockModeNotice contextNote="You can also report problems directly from any Production Order or Update Production screen." />
 
       {/* Status Summary Strip */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
@@ -383,15 +383,15 @@ export function ProductionIssuesPage() {
               <table className="w-full min-w-[1040px] text-left text-xs">
                 <thead className="border-b border-border-subtle bg-surface-muted font-semibold text-text-secondary">
                   <tr>
-                    <th className="px-4 py-3">Issue #</th>
+                    <th className="px-4 py-3">Problem #</th>
                     <th className="px-3 py-3">Order &amp; Product</th>
-                    <th className="px-3 py-3">Operation / Work Centre</th>
-                    <th className="px-3 py-3">Category &amp; Downtime Reason</th>
-                    <th className="px-3 py-3">Impact</th>
-                    <th className="px-3 py-3">Assigned Owner</th>
+                    <th className="px-3 py-3">Work Step / Work Area</th>
+                    <th className="px-3 py-3">Problem Type &amp; Reason</th>
+                    <th className="px-3 py-3">Urgency</th>
+                    <th className="px-3 py-3">Assigned To</th>
                     <th className="px-3 py-3">Reported By &amp; Time</th>
                     <th className="px-3 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+                    <th className="px-4 py-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle">

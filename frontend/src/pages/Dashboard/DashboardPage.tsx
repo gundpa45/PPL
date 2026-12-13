@@ -1,47 +1,54 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import {
-  AlertOctagon,
+  AlertTriangle,
   ArrowRight,
   Calendar,
-  CalendarClock,
   CheckCircle2,
   ClipboardList,
+  PackageCheck,
   PlayCircle,
-  ShieldAlert,
+  ShieldCheck,
+  Wrench,
 } from 'lucide-react';
 import {
-  Badge,
   Button,
   Card,
+  EmptyState,
   ErrorState,
   MockModeNotice,
   PageHeader,
-  Select,
   StatusBadge,
 } from '@/components/common';
-import {
-  ActiveOrdersSummary,
-  KpiGrid,
-  OutputTrendChart,
-  RecentActivityPanel,
-} from '@/components/dashboard';
-import { ORDER_STATUS_OPTIONS } from '@/constants/production';
 import type { ProductionOutletContext } from '@/layouts/ProductionLayout';
 import { fetchDashboardSnapshot } from '@/services/production';
-import type { DashboardSnapshot } from '@/types';
+import type { DashboardSnapshot, PendingHomeTask } from '@/types';
 import {
-  computeRemainingQty,
+  computeCompletionPercent,
   formatDisplayDate,
   formatNumber,
   formatShortDate,
 } from '@/utils/formatters';
 
+function getTaskIcon(category: PendingHomeTask['category']) {
+  switch (category) {
+    case 'attention':
+      return AlertTriangle;
+    case 'quality':
+      return ShieldCheck;
+    case 'repair':
+      return Wrench;
+    case 'store':
+      return PackageCheck;
+    default:
+      return PlayCircle;
+  }
+}
+
 export function DashboardPage() {
   const { searchQuery } = useOutletContext<ProductionOutletContext>();
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const todayLabel = formatDisplayDate();
 
   const loadSnapshot = useCallback(async () => {
@@ -51,9 +58,7 @@ export function DashboardPage() {
       setSnapshot(data);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to load production dashboard.',
+        err instanceof Error ? err.message : 'Unable to load today’s overview.',
       );
     }
   }, []);
@@ -66,8 +71,8 @@ export function DashboardPage() {
     return (
       <div className="space-y-6">
         <PageHeader
-          title="Production Dashboard"
-          description="Operational overview across production orders, execution, quality, and issues."
+          title="What do I need to do today?"
+          description="Daily overview of ongoing orders, quality checks, repairs, and goods ready for Store."
         />
         <ErrorState message={error} onRetry={loadSnapshot} />
       </div>
@@ -78,48 +83,86 @@ export function DashboardPage() {
     return (
       <div className="space-y-6">
         <PageHeader
-          title="Production Dashboard"
-          description="Loading manufacturing overview..."
+          title="What do I need to do today?"
+          description="Loading today’s tasks..."
         />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="te-card h-28 animate-pulse bg-surface" />
+            <div key={n} className="te-card h-24 animate-pulse bg-surface" />
           ))}
         </div>
       </div>
     );
   }
 
-  const filteredActiveOrders =
-    statusFilter === 'ALL'
-      ? snapshot.activeOrders
-      : snapshot.activeOrders.filter((o) => o.status === statusFilter);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleOrders = normalizedQuery
+    ? snapshot.activeOrders.filter(
+        (o) =>
+          o.orderNumber.toLowerCase().includes(normalizedQuery) ||
+          o.productName.toLowerCase().includes(normalizedQuery),
+      )
+    : snapshot.activeOrders;
+
+  const summaryCards = [
+    {
+      label: 'Ongoing Orders',
+      value: formatNumber(snapshot.homeSummary.ongoingOrders),
+      helper: 'Orders currently active or waiting to start',
+      to: '/orders',
+      icon: ClipboardList,
+      border: 'border-l-brand-teal',
+      iconWrap: 'bg-light-aqua text-deep-teal',
+    },
+    {
+      label: 'Orders Requiring Attention',
+      value: formatNumber(snapshot.homeSummary.ordersRequiringAttention),
+      helper: 'Delayed, paused, or short on materials',
+      to: '/orders?status=Delayed',
+      icon: AlertTriangle,
+      border: 'border-l-[#B91C1C]',
+      iconWrap:
+        'bg-[var(--te-status-danger-bg)] text-[var(--te-status-danger-text)]',
+    },
+    {
+      label: 'Pending Quality Checks',
+      value: formatNumber(snapshot.homeSummary.pendingQualityChecks),
+      helper: 'Units waiting to be checked or repaired',
+      to: '/quality',
+      icon: ShieldCheck,
+      border: 'border-l-[#D97706]',
+      iconWrap:
+        'bg-[var(--te-status-warning-bg)] text-[var(--te-status-warning-text)]',
+    },
+    {
+      label: 'Products Ready for Store',
+      value: formatNumber(snapshot.homeSummary.productsReadyForStore),
+      helper: 'Passed Quality Check and ready for Store',
+      to: '/handover',
+      icon: PackageCheck,
+      border: 'border-l-[#15803D]',
+      iconWrap:
+        'bg-[var(--te-status-success-bg)] text-[var(--te-status-success-text)]',
+    },
+  ];
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Production Dashboard"
-        description="Real-time operational overview across production orders, execution progress, quality holds, and shop floor issues."
+        title="What do I need to do today?"
+        description="Simple daily summary of pending tasks, active orders, quality checks, and goods ready for Store."
         actions={
           <>
             <div className="inline-flex items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary">
               <Calendar className="h-4 w-4 text-deep-teal" aria-hidden="true" />
               <span>{todayLabel}</span>
             </div>
-            <Link to="/execution">
-              <Button
-                variant="primary"
-                leftIcon={<PlayCircle className="h-4 w-4" />}
-              >
-                Production Execution
-              </Button>
-            </Link>
             <Link to="/orders">
               <Button
-                variant="outline"
+                variant="primary"
                 leftIcon={<ClipboardList className="h-4 w-4" />}
               >
-                All Orders
+                My Production Orders
               </Button>
             </Link>
           </>
@@ -127,264 +170,179 @@ export function DashboardPage() {
       />
 
       {snapshot.isMockMode && (
-        <MockModeNotice contextNote="Showing realistic manufacturing sample data synchronized across your current browser session until NestJS backend endpoints are connected." />
+        <MockModeNotice contextNote="Sample manufacturing data is active for this session until your backend server is connected." />
       )}
 
-      {/* 7 Executive & Operational KPIs */}
-      <KpiGrid kpis={snapshot.kpis} />
-
-      {/* Section 1: Production Order Status Overview + Filter */}
-      <Card
-        title="Production Order Status Overview"
-        subtitle="Click a status card to view matching Production Orders, or filter the active list below"
-        action={
-          <div className="w-48">
-            <Select
-              aria-label="Filter dashboard active orders by status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              options={[
-                { value: 'ALL', label: 'All In-Flight Statuses' },
-                ...ORDER_STATUS_OPTIONS.map((s) => ({ value: s, label: s })),
-              ]}
-            />
-          </div>
-        }
-      >
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {snapshot.statusBreakdown.map((item) => (
+      {/* 4 Essential Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {summaryCards.map((card) => {
+          const Icon = card.icon;
+          return (
             <Link
-              key={item.status}
-              to={`/orders?status=${encodeURIComponent(item.status)}`}
-              className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-muted/50 px-3.5 py-3 transition-colors hover:border-brand-teal hover:bg-light-aqua-soft/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-teal"
+              key={card.label}
+              to={card.to}
+              className={`te-card block border-l-4 p-4 transition-colors hover:border-brand-teal hover:bg-surface-muted/40 ${card.border}`}
             >
-              <div>
-                <StatusBadge status={item.status} />
-                <p className="mt-1.5 text-[11px] text-text-secondary">
-                  View {item.status.toLowerCase()}
-                </p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-text-secondary">
+                    {card.label}
+                  </p>
+                  <p className="mt-1.5 text-2xl font-bold text-primary-navy">
+                    {card.value}
+                  </p>
+                </div>
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${card.iconWrap}`}
+                >
+                  <Icon className="h-4.5 w-4.5" aria-hidden="true" />
+                </div>
               </div>
-              <span className="text-xl font-bold text-primary-navy">
-                {item.count}
-              </span>
+              <p className="mt-2 text-xs text-text-secondary">{card.helper}</p>
             </Link>
-          ))}
-        </div>
+          );
+        })}
+      </div>
+
+      {/* Pending Tasks Today */}
+      <Card
+        title="Pending Tasks Today"
+        subtitle="Click an action button to jump straight to that task"
+      >
+        {snapshot.pendingTasks.length === 0 ? (
+          <div className="flex items-center gap-2 py-3 text-sm text-text-secondary">
+            <CheckCircle2 className="h-5 w-5 text-[#15803D]" />
+            <span>You are all caught up for today.</span>
+          </div>
+        ) : (
+          <ul className="divide-y divide-border-subtle">
+            {snapshot.pendingTasks.map((task) => {
+              const Icon = getTaskIcon(task.category);
+              return (
+                <li
+                  key={task.id}
+                  className="flex flex-col gap-3 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-light-aqua text-deep-teal">
+                      <Icon className="h-4.5 w-4.5" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-primary-navy">
+                        {task.title}
+                      </p>
+                      <p className="text-xs text-text-secondary">
+                        {task.subtitle}
+                      </p>
+                    </div>
+                  </div>
+                  <Link to={task.targetPath} className="shrink-0">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
+                    >
+                      {task.actionLabel}
+                    </Button>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </Card>
 
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <div className="space-y-6 xl:col-span-8">
-          {/* Section 2: Active Production Orders */}
-          <ActiveOrdersSummary
-            orders={filteredActiveOrders}
-            searchQuery={searchQuery}
-          />
-
-          {/* Section 3: Production Progress Overview */}
-          <OutputTrendChart data={snapshot.outputTrend} />
-
-          {/* Section 6: Recent Production Activities */}
-          <RecentActivityPanel activities={snapshot.recentActivities} />
-        </div>
-
-        <div className="space-y-6 xl:col-span-4">
-          {/* Section 4: Orders Requiring Attention */}
-          <Card
-            title="Orders Requiring Attention"
-            subtitle="Delayed, paused, or material-shortage orders"
-            action={
-              <Badge
-                tone={
-                  snapshot.attentionOrders.length > 0 ? 'danger' : 'success'
-                }
-              >
-                {snapshot.attentionOrders.length}
-              </Badge>
-            }
+      {/* Clean Ongoing Orders Table */}
+      <Card
+        title="Ongoing Production Orders"
+        subtitle="Quick look at what is currently being made"
+        noPadding
+        action={
+          <Link
+            to="/orders"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-deep-teal hover:text-brand-teal"
           >
-            {snapshot.attentionOrders.length === 0 ? (
-              <div className="flex items-center gap-2 text-xs text-text-secondary py-2">
-                <CheckCircle2 className="h-4 w-4 text-[#15803D]" />
-                <span>All orders are currently on track.</span>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {snapshot.attentionOrders.map((order) => (
-                  <Link
-                    key={order.id}
-                    to={`/orders/${order.id}`}
-                    className="block rounded-lg border border-border-subtle border-l-4 border-l-[#B91C1C] bg-surface-muted/50 p-3 transition-colors hover:bg-surface-muted"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-primary-navy">
-                        {order.orderNumber}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <StatusBadge status={order.materialReadiness} />
-                        <StatusBadge status={order.status} />
-                      </div>
-                    </div>
-                    <p className="mt-1 text-xs font-medium text-text-primary">
-                      {order.productName}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-text-secondary">
-                      Remaining:{' '}
-                      {formatNumber(
-                        computeRemainingQty(order.targetQty, order.producedQty),
-                      )}{' '}
-                      {order.uom} · Due {formatShortDate(order.dueDate)}
-                    </p>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          {/* Section 5: Upcoming Due Dates */}
-          <Card
-            title="Upcoming Due Dates"
-            subtitle="Next manufacturing deadlines"
-            action={
-              <Link
-                to="/orders"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-deep-teal hover:text-brand-teal"
-              >
-                <span>Orders</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            }
-          >
-            <ul className="divide-y divide-border-subtle">
-              {snapshot.upcomingDueOrders.map((order) => (
-                <li
-                  key={order.id}
-                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-                >
-                  <div className="min-w-0">
-                    <Link
-                      to={`/orders/${order.id}`}
-                      className="text-xs font-semibold text-primary-navy hover:text-brand-teal"
+            <span>See all orders</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        }
+      >
+        {visibleOrders.length === 0 ? (
+          <div className="p-6">
+            <EmptyState
+              icon={<ClipboardList className="h-5 w-5" />}
+              title="No matching ongoing orders"
+              description="Clear the search box or open My Production Orders to view all orders."
+            />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[660px] text-left text-sm">
+              <thead className="border-b border-border-subtle bg-surface-muted text-xs font-semibold text-text-secondary">
+                <tr>
+                  <th className="px-5 py-3">Order Number</th>
+                  <th className="px-4 py-3">Product Name</th>
+                  <th className="px-4 py-3 text-right">Quantity to Make</th>
+                  <th className="px-4 py-3 text-right">Fully Completed Units</th>
+                  <th className="px-4 py-3">Due Date</th>
+                  <th className="px-4 py-3">Current Status</th>
+                  <th className="px-5 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-subtle">
+                {visibleOrders.map((order) => {
+                  const pct = computeCompletionPercent(
+                    order.producedQty,
+                    order.targetQty,
+                  );
+                  return (
+                    <tr
+                      key={order.id}
+                      className="transition-colors hover:bg-surface-muted/50"
                     >
-                      {order.orderNumber}
-                    </Link>
-                    <p className="truncate text-xs text-text-secondary">
-                      {order.productName}
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="inline-flex items-center gap-1 text-xs font-medium text-primary-navy">
-                      <CalendarClock
-                        className="h-3.5 w-3.5 text-deep-teal"
-                        aria-hidden="true"
-                      />
-                      <span>{formatShortDate(order.dueDate)}</span>
-                    </div>
-                    <div className="mt-0.5">
-                      <StatusBadge status={order.status} />
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </Card>
-
-          {/* Section 7: Quality Alerts */}
-          <Card
-            title="Quality Alerts"
-            subtitle="Partial holds & pending rework items"
-            action={
-              <Link
-                to="/quality"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-deep-teal hover:text-brand-teal"
-              >
-                <span>Quality</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            }
-          >
-            {snapshot.qualityAlerts.length === 0 ? (
-              <div className="flex items-center gap-2 text-xs text-text-secondary py-2">
-                <CheckCircle2 className="h-4 w-4 text-[#15803D]" />
-                <span>No pending quality holds or rework alerts.</span>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {snapshot.qualityAlerts.map((qi) => (
-                  <Link
-                    key={qi.id}
-                    to="/quality"
-                    className="block rounded-lg border border-border-subtle bg-[#FEF3C7]/30 p-3 transition-colors hover:bg-[#FEF3C7]/50"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-navy">
-                        <ShieldAlert
-                          className="h-3.5 w-3.5 text-[#B45309]"
-                          aria-hidden="true"
-                        />
-                        {qi.inspectionNumber} · {qi.orderNumber}
-                      </span>
-                      <StatusBadge status={qi.reworkStatus} />
-                    </div>
-                    <p className="mt-1 text-xs text-text-secondary">
-                      {qi.defectCategory} — {qi.reworkQty} units for rework
-                    </p>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          {/* Section 8: Production Issue Summary */}
-          <Card
-            title="Production Issue Summary"
-            subtitle="Active floor escalations & downtime"
-            action={
-              <Link
-                to="/issues"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-deep-teal hover:text-brand-teal"
-              >
-                <span>Issues</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            }
-          >
-            {snapshot.openIssues.length === 0 ? (
-              <div className="flex items-center gap-2 text-xs text-text-secondary py-2">
-                <CheckCircle2 className="h-4 w-4 text-[#15803D]" />
-                <span>No open production floor issues.</span>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {snapshot.openIssues.map((issue) => (
-                  <Link
-                    key={issue.id}
-                    to="/issues"
-                    className="block rounded-lg border border-border-subtle bg-surface-muted/60 p-3 transition-colors hover:bg-surface-muted"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-navy">
-                        <AlertOctagon
-                          className="h-3.5 w-3.5 text-[#B91C1C]"
-                          aria-hidden="true"
-                        />
-                        {issue.issueNumber}
-                      </span>
-                      <StatusBadge status={issue.status} />
-                    </div>
-                    <p className="mt-1 text-xs font-medium text-text-primary">
-                      {issue.orderNumber} · {issue.category}
-                    </p>
-                    <p className="mt-0.5 line-clamp-2 text-[11px] text-text-secondary">
-                      {issue.description}
-                    </p>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </Card>
-        </div>
-      </div>
+                      <td className="px-5 py-3.5 font-semibold text-primary-navy">
+                        <Link
+                          to={`/orders/${order.id}`}
+                          className="hover:text-brand-teal"
+                        >
+                          {order.orderNumber}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3.5 font-medium text-text-primary">
+                        {order.productName}
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-medium text-primary-navy">
+                        {formatNumber(order.targetQty)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <span className="font-semibold text-deep-teal">
+                          {formatNumber(order.producedQty)}
+                        </span>
+                        <span className="ml-1.5 text-xs text-text-secondary">
+                          ({pct}%)
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-text-secondary whitespace-nowrap">
+                        {formatShortDate(order.dueDate)}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <StatusBadge status={order.status} />
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <Link to={`/orders/${order.id}`}>
+                          <Button size="sm" variant="outline">
+                            Open Order
+                          </Button>
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

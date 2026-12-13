@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertOctagon,
+  ArrowLeft,
   CheckCircle2,
   ClipboardCheck,
   History,
@@ -44,8 +45,11 @@ import type {
   ProductionOrder,
 } from '@/types';
 import {
-  computeCompletionPercent,
-  computeRemainingQty,
+  computeOrderQuantitySnapshot,
+  computeSequentialOperationSummaries,
+  formatProgressPercent,
+} from '@/utils/productionQuantities';
+import {
   formatDateTime,
   formatNumber,
   formatShortDate,
@@ -78,8 +82,9 @@ export function ProductionExecutionPage() {
     searchParams.get('opId') || '',
   );
 
-  // Output entry form state
+  // Short form state (order + work step are prefilled automatically)
   const [outputQty, setOutputQty] = useState('');
+  const [workerName, setWorkerName] = useState('');
   const [outputRemarks, setOutputRemarks] = useState('');
   const [outputTimestamp, setOutputTimestamp] = useState(
     getLocalDateTimeValue(),
@@ -87,7 +92,7 @@ export function ProductionExecutionPage() {
   const [outputError, setOutputError] = useState<string | null>(null);
   const [submittingAction, setSubmittingAction] = useState(false);
 
-  // Confirmation / Pause / Issue modal state
+  // Confirmation / Pause / Problem modals
   const [confirmAction, setConfirmAction] = useState<
     null | 'START' | 'RESUME' | 'COMPLETE'
   >(null);
@@ -100,9 +105,7 @@ export function ProductionExecutionPage() {
   const [issueCategory, setIssueCategory] = useState<string>(
     ISSUE_CATEGORY_OPTIONS[0],
   );
-  const [issueDowntimeReason, setIssueDowntimeReason] = useState('');
   const [issueImpact, setIssueImpact] = useState<IssueImpact>('Medium');
-  const [issueOwner, setIssueOwner] = useState('Production Supervisor');
   const [issueDescription, setIssueDescription] = useState('');
   const [issueError, setIssueError] = useState<string | null>(null);
 
@@ -118,7 +121,6 @@ export function ProductionExecutionPage() {
 
       if (data.downtimeReasons.length > 0 && !pauseReason) {
         setPauseReason(data.downtimeReasons[0].name);
-        setIssueDowntimeReason(data.downtimeReasons[0].name);
       }
 
       const activePool = data.orders.filter((o) => o.status !== 'Completed');
@@ -132,9 +134,7 @@ export function ProductionExecutionPage() {
       }
     } catch (err) {
       setLoadError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load execution workspace.',
+        err instanceof Error ? err.message : 'Unable to load Update Production.',
       );
     } finally {
       setLoading(false);
@@ -179,6 +179,23 @@ export function ProductionExecutionPage() {
     [orderOperations, selectedOperationId],
   );
 
+  const opSummaries = useMemo(
+    () =>
+      selectedOrder
+        ? computeSequentialOperationSummaries(
+            selectedOrder.targetQty,
+            orderOperations,
+          )
+        : [],
+    [selectedOrder, orderOperations],
+  );
+
+  const selectedOpSummary = useMemo(
+    () =>
+      opSummaries.find((s) => s.operation.id === selectedOperationId) ?? null,
+    [opSummaries, selectedOperationId],
+  );
+
   const orderHistory = useMemo(
     () => history.filter((h) => h.orderId === selectedOrderId),
     [history, selectedOrderId],
@@ -203,12 +220,17 @@ export function ProductionExecutionPage() {
       await transitionOperationStatus({
         operationId: selectedOperation.id,
         action: confirmAction,
-        remarks: `${confirmAction} confirmed by ${user.name} (${user.roleLabel}).`,
+        remarks: `${confirmAction} confirmed by ${user.name}.`,
         updatedBy: user.name,
       });
       showToast({
         tone: 'success',
-        title: `Operation ${confirmAction === 'START' ? 'Started' : confirmAction === 'RESUME' ? 'Resumed' : 'Completed'}`,
+        title:
+          confirmAction === 'START'
+            ? 'Work Started'
+            : confirmAction === 'RESUME'
+              ? 'Work Continued'
+              : 'Step Finished',
         description: `${selectedOperation.operationName} on ${selectedOrder?.orderNumber} updated.`,
       });
       setConfirmAction(null);
@@ -216,8 +238,8 @@ export function ProductionExecutionPage() {
     } catch (err) {
       showToast({
         tone: 'error',
-        title: 'Status Transition Rejected',
-        description: err instanceof Error ? err.message : 'Operation error.',
+        title: 'Cannot Update Status',
+        description: err instanceof Error ? err.message : 'Status error.',
       });
     } finally {
       setSubmittingAction(false);
@@ -228,11 +250,11 @@ export function ProductionExecutionPage() {
     e.preventDefault();
     if (!selectedOperation || submittingAction) return;
     if (!pauseReason.trim()) {
-      setPauseError('Please select a downtime / pause reason.');
+      setPauseError('Please choose why work is paused.');
       return;
     }
     if (!pauseRemarks.trim()) {
-      setPauseError('Please enter pause remarks for the activity log.');
+      setPauseError('Please enter a short note.');
       return;
     }
     setPauseError(null);
@@ -247,7 +269,7 @@ export function ProductionExecutionPage() {
       });
       showToast({
         tone: 'info',
-        title: 'Operation Paused',
+        title: 'Work Paused',
         description: `${selectedOperation.operationName} paused — ${pauseReason}.`,
       });
       setPauseModalOpen(false);
@@ -256,11 +278,7 @@ export function ProductionExecutionPage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Validation failed.';
       setPauseError(msg);
-      showToast({
-        tone: 'error',
-        title: 'Unable to Pause Operation',
-        description: msg,
-      });
+      showToast({ tone: 'error', title: 'Unable to Pause Work', description: msg });
     } finally {
       setSubmittingAction(false);
     }
@@ -271,18 +289,17 @@ export function ProductionExecutionPage() {
     if (!selectedOperation || !selectedOrder || submittingAction) return;
 
     const parsedQty = Number(outputQty);
-    const opRemaining = computeRemainingQty(
-      selectedOperation.targetQty,
-      selectedOperation.producedQty,
-    );
+    const stepRemaining =
+      selectedOpSummary?.remainingInStep ??
+      Math.max(0, selectedOperation.targetQty - selectedOperation.producedQty);
 
     if (!Number.isInteger(parsedQty) || parsedQty <= 0) {
-      setOutputError('Enter a valid positive whole number for output quantity.');
+      setOutputError('Enter a valid positive whole number for units completed in this step.');
       return;
     }
-    if (parsedQty > opRemaining) {
+    if (parsedQty > stepRemaining) {
       setOutputError(
-        `Output quantity (${parsedQty}) cannot exceed remaining quantity (${opRemaining}).`,
+        `Units entered (${parsedQty}) cannot exceed units left in this step (${stepRemaining}).`,
       );
       return;
     }
@@ -293,27 +310,25 @@ export function ProductionExecutionPage() {
       await recordOperationOutput({
         operationId: selectedOperation.id,
         outputQty: parsedQty,
+        workerName: workerName.trim() || undefined,
         remarks: outputRemarks,
         timestamp: new Date(outputTimestamp).toISOString(),
         updatedBy: user.name,
       });
       setOutputQty('');
+      setWorkerName('');
       setOutputRemarks('');
       setOutputTimestamp(getLocalDateTimeValue());
       showToast({
         tone: 'success',
-        title: 'Production Output Recorded',
-        description: `Logged +${parsedQty} ${selectedOrder.uom} for ${selectedOperation.operationName}.`,
+        title: 'Units Made Saved',
+        description: `Added +${parsedQty} ${selectedOrder.uom} for ${selectedOperation.operationName}.`,
       });
       await loadWorkspace();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Submission error.';
       setOutputError(msg);
-      showToast({
-        tone: 'error',
-        title: 'Output Submission Failed',
-        description: msg,
-      });
+      showToast({ tone: 'error', title: 'Could Not Save', description: msg });
     } finally {
       setSubmittingAction(false);
     }
@@ -323,7 +338,7 @@ export function ProductionExecutionPage() {
     e.preventDefault();
     if (!selectedOrder || !selectedOperation || submittingAction) return;
     if (!issueDescription.trim()) {
-      setIssueError('Issue description is required.');
+      setIssueError('Please describe the problem.');
       return;
     }
     setIssueError(null);
@@ -333,28 +348,24 @@ export function ProductionExecutionPage() {
         orderId: selectedOrder.id,
         operationCode: selectedOperation.operationCode,
         category: issueCategory,
-        downtimeReason: issueDowntimeReason || issueCategory,
+        downtimeReason: issueCategory,
         description: issueDescription,
         impact: issueImpact,
-        assignedOwner: issueOwner,
+        assignedOwner: selectedOrder.assignedSupervisor,
         reportedBy: user.name,
       });
       setIssueModalOpen(false);
       setIssueDescription('');
       showToast({
         tone: 'success',
-        title: `Issue ${created.issueNumber} Reported`,
-        description: 'Logged in Production Issues for tracking & resolution.',
+        title: `Problem Reported (${created.issueNumber})`,
+        description: 'Saved to order history and Production Issues History.',
       });
       await loadWorkspace();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Validation failed.';
       setIssueError(msg);
-      showToast({
-        tone: 'error',
-        title: 'Unable to Report Issue',
-        description: msg,
-      });
+      showToast({ tone: 'error', title: 'Unable to Save Problem', description: msg });
     } finally {
       setSubmittingAction(false);
     }
@@ -367,49 +378,45 @@ export function ProductionExecutionPage() {
   if (loading) {
     return (
       <div className="p-8 text-center text-sm text-text-secondary">
-        Loading Production Execution workspace...
+        Loading Update Production...
       </div>
     );
   }
 
-  const orderRemaining = selectedOrder
-    ? computeRemainingQty(selectedOrder.targetQty, selectedOrder.producedQty)
-    : 0;
-  const orderPercent = selectedOrder
-    ? computeCompletionPercent(
-        selectedOrder.producedQty,
-        selectedOrder.targetQty,
-      )
-    : 0;
+  const orderSnap = selectedOrder
+    ? computeOrderQuantitySnapshot(selectedOrder, orderOperations, [])
+    : null;
+  const orderRemaining = orderSnap?.unitsStillToComplete ?? 0;
+  const orderPercent = orderSnap?.progressPercent ?? 0;
 
-  const opRemaining = selectedOperation
-    ? computeRemainingQty(
-        selectedOperation.targetQty,
-        selectedOperation.producedQty,
-      )
+  const opEligibleInput =
+    selectedOpSummary?.eligibleInputQty ?? selectedOperation?.targetQty ?? 0;
+  const opCompleted = selectedOpSummary?.completedQty ?? 0;
+  const opRemaining = selectedOpSummary?.remainingInStep ?? 0;
+  const opPercent = selectedOperation
+    ? formatProgressPercent(opCompleted, selectedOperation.targetQty)
     : 0;
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Production Execution"
-        description="Start, pause, resume, and complete manufacturing operations, log produced quantities, and report shop floor issues."
+        title="Update Production"
+        description="Start or pause work, enter units made, finish the work step, or report a problem."
         actions={
           selectedOrder && (
             <Link to={`/orders/${selectedOrder.id}`}>
-              <Button variant="outline">View Full Order Details</Button>
+              <Button variant="outline" leftIcon={<ArrowLeft className="h-4 w-4" />}>
+                Back to Order
+              </Button>
             </Link>
           )
         }
       />
 
-      <MockModeNotice contextNote="Execution updates run against session mock storage with full status-transition and quantity validation. Manual entry only (no IoT/machine hooks)." />
+      <MockModeNotice contextNote="Order, product, and work step are filled in automatically. Enter only what changed." />
 
-      {/* Order & Operation Selection Panel */}
-      <Card
-        title="Order & Operation Selection"
-        subtitle="Select the active Production Order and manufacturing operation to execute"
-      >
+      {/* Order & Work Step Selection */}
+      <Card title="1. Choose Order and Work Step">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Select
             label="Production Order"
@@ -421,7 +428,7 @@ export function ProductionExecutionPage() {
             }))}
           />
           <Select
-            label="Operation & Work Centre"
+            label="Work Step"
             value={selectedOperationId}
             onChange={(e) => {
               setSelectedOperationId(e.target.value);
@@ -429,44 +436,23 @@ export function ProductionExecutionPage() {
             }}
             options={orderOperations.map((op) => ({
               value: op.id,
-              label: `Seq ${op.sequence}: ${op.operationName} — ${op.workCentreName} (${op.status})`,
+              label: `${op.operationName} (${op.workCentreName}) — ${op.status}`,
             }))}
           />
         </div>
 
         {selectedOrder && selectedOperation && (
-          <div className="mt-5 grid grid-cols-2 gap-4 rounded-xl border border-border-subtle bg-surface-muted/70 p-4 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+          <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-border-subtle bg-surface-muted/70 p-4 sm:grid-cols-4 text-xs">
             <div>
               <span className="text-text-secondary">Product</span>
               <p className="mt-0.5 font-semibold text-primary-navy">
                 {selectedOrder.productName}
               </p>
-              <p className="font-mono text-[11px] text-text-secondary">
-                {selectedOrder.productCode}
-              </p>
             </div>
             <div>
-              <span className="text-text-secondary">Operation</span>
-              <p className="mt-0.5 font-semibold text-primary-navy">
-                {selectedOperation.operationName}
-              </p>
-              <p className="text-[11px] text-text-secondary">
-                {selectedOperation.operationCode}
-              </p>
-            </div>
-            <div>
-              <span className="text-text-secondary">Work Centre</span>
+              <span className="text-text-secondary">Work Area</span>
               <p className="mt-0.5 font-semibold text-primary-navy">
                 {selectedOperation.workCentreName}
-              </p>
-              <p className="text-[11px] text-text-secondary">
-                {selectedOperation.workCentreCode}
-              </p>
-            </div>
-            <div>
-              <span className="text-text-secondary">Target Quantity</span>
-              <p className="mt-0.5 text-sm font-bold text-primary-navy">
-                {formatNumber(selectedOrder.targetQty)} {selectedOrder.uom}
               </p>
             </div>
             <div>
@@ -476,15 +462,10 @@ export function ProductionExecutionPage() {
               </p>
             </div>
             <div>
-              <span className="text-text-secondary">Operation Status</span>
+              <span className="text-text-secondary">Step Status</span>
               <div className="mt-1">
                 <StatusBadge status={selectedOperation.status} />
               </div>
-              {selectedOperation.pauseReason && (
-                <p className="mt-1 text-[11px] text-[#92400E]">
-                  {selectedOperation.pauseReason}
-                </p>
-              )}
             </div>
           </div>
         )}
@@ -492,86 +473,105 @@ export function ProductionExecutionPage() {
 
       {selectedOrder && selectedOperation ? (
         <>
-          {/* Progress Summary Strip (Exact formula: Remaining = Target - Total Produced) */}
-          <Card
-            title="Production Progress Summary"
-            subtitle="Remaining to Produce = Target Quantity − Total Produced Quantity (Accepted & Rejected are quality classifications)"
-          >
-            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6">
-              <div className="rounded-lg border border-border-subtle p-3">
-                <p className="text-[11px] text-text-secondary">Target Quantity</p>
-                <p className="mt-1 text-xl font-bold text-primary-navy">
-                  {formatNumber(selectedOrder.targetQty)}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border-subtle p-3">
-                <p className="text-[11px] text-text-secondary">
-                  Total Produced (Order)
-                </p>
-                <p className="mt-1 text-xl font-bold text-deep-teal">
-                  {formatNumber(selectedOrder.producedQty)}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border-subtle p-3">
-                <p className="text-[11px] text-text-secondary">Accepted Qty</p>
-                <p className="mt-1 text-xl font-bold text-[#15803D]">
-                  {formatNumber(selectedOrder.acceptedQty)}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border-subtle p-3">
-                <p className="text-[11px] text-text-secondary">Rejected Qty</p>
-                <p className="mt-1 text-xl font-bold text-[#B91C1C]">
-                  {formatNumber(selectedOrder.rejectedQty)}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border-subtle bg-light-aqua-soft p-3">
-                <p className="text-[11px] font-medium text-deep-teal">
-                  Remaining Quantity
-                </p>
-                <p className="mt-1 text-xl font-bold text-primary-navy">
-                  {formatNumber(orderRemaining)}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border-subtle p-3">
-                <p className="text-[11px] text-text-secondary">
-                  Progress Percentage
-                </p>
-                <p className="mt-1 text-xl font-bold text-primary-navy">
-                  {orderPercent}%
-                </p>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-                  <div
-                    className="h-full rounded-full bg-brand-teal"
-                    style={{ width: `${orderPercent}%` }}
-                  />
+          {/* Overall Order Progress vs Current Step Progress (cleanly separated) */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card
+              title="Overall Order Progress"
+              subtitle="Counts only units completed through the final work step"
+              action={<Badge tone="navy">{orderPercent}% Complete</Badge>}
+            >
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className="rounded-lg border border-border-subtle p-3">
+                  <p className="text-xs text-text-secondary">Quantity to Make</p>
+                  <p className="mt-1 text-xl font-bold text-primary-navy">
+                    {formatNumber(selectedOrder.targetQty)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border-subtle p-3">
+                  <p className="text-xs text-text-secondary">
+                    Fully Completed Units
+                  </p>
+                  <p className="mt-1 text-xl font-bold text-deep-teal">
+                    {formatNumber(selectedOrder.producedQty)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border-subtle bg-light-aqua-soft/45 p-3">
+                  <p className="text-xs font-medium text-deep-teal">
+                    Units Still to Complete
+                  </p>
+                  <p className="mt-1 text-xl font-bold text-primary-navy">
+                    {formatNumber(orderRemaining)}
+                  </p>
                 </div>
               </div>
-            </div>
-          </Card>
+              <div className="mt-3 flex flex-wrap gap-4 text-xs text-text-secondary">
+                <span>
+                  Passed Quality Check:{' '}
+                  <strong className="text-[#15803D]">
+                    {formatNumber(selectedOrder.acceptedQty)}
+                  </strong>
+                </span>
+                <span>
+                  Failed Quality Check:{' '}
+                  <strong className="text-[#B91C1C]">
+                    {formatNumber(selectedOrder.rejectedQty)}
+                  </strong>
+                </span>
+              </div>
+            </Card>
 
-          {/* Actions + Output Entry Grid */}
+            <Card
+              title={`Current Work Step: ${selectedOperation.operationName}`}
+              subtitle="Sequential input comes from the preceding step"
+              action={<Badge tone="info">{opPercent}% of Order Target</Badge>}
+            >
+              <div className="grid grid-cols-3 gap-3">
+                <div className="rounded-lg border border-border-subtle p-3">
+                  <p className="text-xs text-text-secondary">
+                    Eligible for Step
+                  </p>
+                  <p className="mt-1 text-xl font-bold text-primary-navy">
+                    {formatNumber(opEligibleInput)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border-subtle p-3">
+                  <p className="text-xs text-text-secondary">
+                    Completed in Step
+                  </p>
+                  <p className="mt-1 text-xl font-bold text-deep-teal">
+                    {formatNumber(opCompleted)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border-subtle bg-light-aqua-soft/45 p-3">
+                  <p className="text-xs font-medium text-deep-teal">
+                    Units Left in This Step
+                  </p>
+                  <p className="mt-1 text-xl font-bold text-primary-navy">
+                    {formatNumber(opRemaining)}
+                  </p>
+                </div>
+              </div>
+            </Card>
+          </div>
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Operation State Controls + Output Form */}
+            {/* Left: Work Actions & Record Units Made */}
             <div className="space-y-6 lg:col-span-6">
               <Card
-                title="Operation Controls"
-                subtitle="Actions reflect the active role and operation status"
-                action={
-                  <Badge tone="navy">
-                    Operator / User: {user.name}
-                  </Badge>
-                }
+                title="2. Work Controls"
+                subtitle="Start, pause, continue, or finish this work step"
               >
                 <div className="flex flex-wrap gap-2.5">
                   {canControlState &&
                     selectedOperation.status === 'Not Started' && (
                       <Button
                         variant="primary"
+                        size="lg"
                         leftIcon={<Play className="h-4 w-4" />}
                         onClick={() => setConfirmAction('START')}
                         disabled={submittingAction}
                       >
-                        Start Production
+                        Start Work
                       </Button>
                     )}
 
@@ -579,6 +579,7 @@ export function ProductionExecutionPage() {
                     selectedOperation.status === 'In Progress' && (
                       <Button
                         variant="outline"
+                        size="lg"
                         leftIcon={<PauseCircle className="h-4 w-4" />}
                         onClick={() => {
                           setPauseError(null);
@@ -586,7 +587,7 @@ export function ProductionExecutionPage() {
                         }}
                         disabled={submittingAction}
                       >
-                        Pause Production
+                        Pause Work
                       </Button>
                     )}
 
@@ -594,11 +595,12 @@ export function ProductionExecutionPage() {
                     selectedOperation.status === 'Paused' && (
                       <Button
                         variant="primary"
+                        size="lg"
                         leftIcon={<RotateCcw className="h-4 w-4" />}
                         onClick={() => setConfirmAction('RESUME')}
                         disabled={submittingAction}
                       >
-                        Resume Production
+                        Continue Work
                       </Button>
                     )}
 
@@ -606,17 +608,19 @@ export function ProductionExecutionPage() {
                     selectedOperation.status === 'In Progress' && (
                       <Button
                         variant="secondary"
+                        size="lg"
                         leftIcon={<CheckCircle2 className="h-4 w-4" />}
                         onClick={() => setConfirmAction('COMPLETE')}
                         disabled={submittingAction}
                       >
-                        Complete Operation
+                        Finish Step
                       </Button>
                     )}
 
                   {canReportIssue && (
                     <Button
                       variant="outline"
+                      size="lg"
                       className="border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]/40"
                       leftIcon={<AlertOctagon className="h-4 w-4" />}
                       onClick={() => {
@@ -625,61 +629,53 @@ export function ProductionExecutionPage() {
                       }}
                       disabled={submittingAction}
                     >
-                      Report Issue
+                      Report a Problem
                     </Button>
                   )}
                 </div>
 
-                <p className="mt-3 text-xs text-text-secondary">
-                  Selected operation progress:{' '}
-                  <strong className="text-primary-navy">
-                    {formatNumber(selectedOperation.producedQty)} /{' '}
-                    {formatNumber(selectedOperation.targetQty)}
-                  </strong>{' '}
-                  ({formatNumber(opRemaining)} remaining for this operation).
-                </p>
+                {selectedOperation.pauseReason && (
+                  <p className="mt-3 text-xs font-medium text-[#92400E]">
+                    Paused reason: {selectedOperation.pauseReason}
+                  </p>
+                )}
               </Card>
 
               <Card
-                title="Record Production Output"
-                subtitle="Enter newly completed units for the selected In Progress operation"
+                title="3. Enter Units Completed in This Step"
+                subtitle={`${selectedOrder.orderNumber} · ${selectedOperation.operationName} (${formatNumber(opRemaining)} units left in this step)`}
               >
                 {!canRecordOutput ? (
                   <p className="text-xs text-text-secondary">
-                    Your active role ({user.roleLabel}) does not permit output
-                    entry.
+                    Your account does not have permission to enter production updates.
                   </p>
                 ) : selectedOperation.status !== 'In Progress' ? (
                   <div className="rounded-lg border border-border-subtle bg-surface-muted p-4 text-xs text-text-secondary">
-                    Operation is currently{' '}
+                    This work step is currently{' '}
                     <strong className="text-primary-navy">
                       {selectedOperation.status}
                     </strong>
-                    . Start or resume the operation before recording production
-                    output.
+                    . Click{' '}
+                    <strong>
+                      {selectedOperation.status === 'Paused'
+                        ? 'Continue Work'
+                        : 'Start Work'}
+                    </strong>{' '}
+                    above before entering units made.
                   </div>
                 ) : (
-                  <form onSubmit={handleOutputSubmit} className="space-y-4">
+                  <form
+                    onSubmit={handleOutputSubmit}
+                    noValidate
+                    className="space-y-4"
+                  >
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <Input
-                        label="Production Order"
-                        value={selectedOrder.orderNumber}
-                        disabled
-                      />
-                      <Input
-                        label="Operation"
-                        value={`${selectedOperation.operationCode} · ${selectedOperation.operationName}`}
-                        disabled
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <Input
-                        label={`Output Quantity (Max ${opRemaining})`}
+                        label={`Units Completed Now (Left in Step: ${opRemaining})`}
                         type="number"
                         min={1}
                         step={1}
-                        placeholder="e.g. 25"
+                        placeholder="e.g. 10"
                         value={outputQty}
                         onChange={(e) => {
                           setOutputQty(e.target.value);
@@ -689,23 +685,24 @@ export function ProductionExecutionPage() {
                         required
                       />
                       <Input
-                        label="Update Date and Time"
-                        type="datetime-local"
-                        value={outputTimestamp}
-                        onChange={(e) => setOutputTimestamp(e.target.value)}
-                        required
+                        label="Worker Name (Optional)"
+                        placeholder="e.g. Vikram Pawar"
+                        value={workerName}
+                        onChange={(e) => setWorkerName(e.target.value)}
                       />
                     </div>
 
                     <Input
-                      label="Recorded By (Authenticated User)"
-                      value={`${user.name} (${user.roleLabel})`}
-                      disabled
+                      label="Date & Time"
+                      type="datetime-local"
+                      value={outputTimestamp}
+                      onChange={(e) => setOutputTimestamp(e.target.value)}
+                      required
                     />
 
                     <Textarea
-                      label="Shift / Execution Remarks"
-                      placeholder="Batch notes, machine setup observation, or partial lot remarks..."
+                      label="Notes (Optional)"
+                      placeholder="Any short note about this batch..."
                       value={outputRemarks}
                       onChange={(e) => setOutputRemarks(e.target.value)}
                     />
@@ -714,10 +711,11 @@ export function ProductionExecutionPage() {
                       <Button
                         type="submit"
                         variant="primary"
+                        size="lg"
                         leftIcon={<ClipboardCheck className="h-4 w-4" />}
                         disabled={submittingAction || opRemaining === 0}
                       >
-                        {submittingAction ? 'Recording...' : 'Record Output'}
+                        {submittingAction ? 'Saving...' : 'Save Units Made'}
                       </Button>
                     </div>
                   </form>
@@ -725,20 +723,20 @@ export function ProductionExecutionPage() {
               </Card>
             </div>
 
-            {/* Activity History */}
+            {/* Right: Simple Activity History */}
             <div className="lg:col-span-6">
               <Card
-                title="Production Activity History"
-                subtitle={`Chronological execution log for ${selectedOrder.orderNumber}`}
+                title="Work Updates History"
+                subtitle={`Recent updates for ${selectedOrder.orderNumber}`}
                 action={
-                  <Badge tone="neutral">{orderHistory.length} Events</Badge>
+                  <Badge tone="neutral">{orderHistory.length} Updates</Badge>
                 }
               >
                 {orderHistory.length === 0 ? (
                   <EmptyState
                     icon={<History className="h-5 w-5" />}
-                    title="No activity recorded yet"
-                    description="Start production or record output to generate audit entries."
+                    title="No updates yet"
+                    description="Start work or save units made to see updates here."
                   />
                 ) : (
                   <ol className="divide-y divide-border-subtle">
@@ -752,11 +750,6 @@ export function ProductionExecutionPage() {
                             <span className="font-semibold text-primary-navy">
                               {item.action}
                             </span>
-                            {item.operationCode && (
-                              <Badge tone="neutral">
-                                {item.operationCode}
-                              </Badge>
-                            )}
                             {typeof item.quantityUpdated === 'number' && (
                               <Badge tone="info">
                                 +{item.quantityUpdated} units
@@ -767,14 +760,6 @@ export function ProductionExecutionPage() {
                             {formatDateTime(item.timestamp)}
                           </span>
                         </div>
-                        {item.previousStatus && item.newStatus && (
-                          <p className="mt-1 text-[11px] text-text-secondary">
-                            Status: {item.previousStatus} →{' '}
-                            <strong className="text-deep-teal">
-                              {item.newStatus}
-                            </strong>
-                          </p>
-                        )}
                         <p className="mt-1 text-text-secondary">
                           {item.remarks}
                         </p>
@@ -793,13 +778,13 @@ export function ProductionExecutionPage() {
         <Card>
           <EmptyState
             icon={<ClipboardCheck className="h-6 w-6" />}
-            title="Select a Production Order"
-            description="Choose an order above to begin or update manufacturing execution."
+            title="Choose a Production Order"
+            description="Select an order above to update production."
           />
         </Card>
       )}
 
-      {/* Confirm Start / Resume / Complete */}
+      {/* Confirm Start / Continue / Finish */}
       <ConfirmDialog
         open={Boolean(confirmAction)}
         onCancel={() => setConfirmAction(null)}
@@ -807,42 +792,41 @@ export function ProductionExecutionPage() {
         isSubmitting={submittingAction}
         title={
           confirmAction === 'START'
-            ? 'Confirm Start Production'
+            ? 'Start Work Now?'
             : confirmAction === 'RESUME'
-              ? 'Confirm Resume Production'
-              : 'Confirm Complete Operation'
+              ? 'Continue Work Now?'
+              : 'Finish This Work Step?'
         }
         confirmLabel={
           confirmAction === 'START'
-            ? 'Start Production'
+            ? 'Start Work'
             : confirmAction === 'RESUME'
-              ? 'Resume Production'
-              : 'Complete Operation'
+              ? 'Continue Work'
+              : 'Finish Step'
         }
         message={
           selectedOrder && selectedOperation ? (
             <p>
-              Are you sure you want to{' '}
+              Confirm{' '}
               <strong>
                 {confirmAction === 'START'
-                  ? 'start'
+                  ? 'starting work'
                   : confirmAction === 'RESUME'
-                    ? 'resume'
-                    : 'mark as completed'}
+                    ? 'continuing work'
+                    : 'finishing'}
               </strong>{' '}
-              operation <strong>{selectedOperation.operationName}</strong> for{' '}
-              <strong>{selectedOrder.orderNumber}</strong>? This action will be
-              logged under <strong>{user.name}</strong>.
+              on <strong>{selectedOperation.operationName}</strong> for{' '}
+              <strong>{selectedOrder.orderNumber}</strong>?
             </p>
           ) : null
         }
       />
 
-      {/* Pause & Downtime Reason Modal */}
+      {/* Pause Work Modal */}
       <Modal
         open={pauseModalOpen}
         onClose={() => setPauseModalOpen(false)}
-        title="Pause Production & Record Downtime Reason"
+        title="Pause Work"
         subtitle={
           selectedOperation
             ? `${selectedOrder?.orderNumber} · ${selectedOperation.operationName}`
@@ -864,7 +848,7 @@ export function ProductionExecutionPage() {
               form="pause-op-form"
               disabled={submittingAction}
             >
-              {submittingAction ? 'Pausing...' : 'Pause Operation'}
+              {submittingAction ? 'Pausing...' : 'Pause Work'}
             </Button>
           </>
         }
@@ -876,7 +860,7 @@ export function ProductionExecutionPage() {
           className="space-y-4"
         >
           <Select
-            label="Downtime / Pause Reason"
+            label="Why is work being paused?"
             value={pauseReason}
             onChange={(e) => {
               setPauseReason(e.target.value);
@@ -884,13 +868,13 @@ export function ProductionExecutionPage() {
             }}
             options={downtimeReasons.map((r) => ({
               value: r.name,
-              label: `${r.code} — ${r.name}`,
+              label: r.name,
             }))}
             required
           />
           <Textarea
-            label="Pause Remarks"
-            placeholder="Describe why the operation is paused..."
+            label="Short Note"
+            placeholder="Write a brief note..."
             value={pauseRemarks}
             onChange={(e) => {
               setPauseRemarks(e.target.value);
@@ -902,17 +886,17 @@ export function ProductionExecutionPage() {
         </form>
       </Modal>
 
-      {/* Report Production Issue Modal */}
+      {/* Report a Problem Modal */}
       <Modal
         open={issueModalOpen}
         onClose={() => setIssueModalOpen(false)}
-        title="Report Production Issue"
+        title="Report a Problem"
         subtitle={
           selectedOrder && selectedOperation
-            ? `${selectedOrder.orderNumber} · ${selectedOperation.operationName} (${selectedOperation.workCentreName})`
+            ? `${selectedOrder.orderNumber} · ${selectedOperation.operationName}`
             : undefined
         }
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-md"
         footer={
           <>
             <Button
@@ -928,7 +912,7 @@ export function ProductionExecutionPage() {
               form="exec-report-issue-form"
               disabled={submittingAction}
             >
-              {submittingAction ? 'Submitting...' : 'Submit Issue'}
+              {submittingAction ? 'Saving...' : 'Save Problem'}
             </Button>
           </>
         }
@@ -939,45 +923,27 @@ export function ProductionExecutionPage() {
           noValidate
           className="space-y-4"
         >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Select
-              label="Issue Category"
-              value={issueCategory}
-              onChange={(e) => setIssueCategory(e.target.value)}
-              options={ISSUE_CATEGORY_OPTIONS.map((c) => ({
-                value: c,
-                label: c,
-              }))}
-            />
-            <Select
-              label="Downtime Reason"
-              value={issueDowntimeReason}
-              onChange={(e) => setIssueDowntimeReason(e.target.value)}
-              options={downtimeReasons.map((d) => ({
-                value: d.name,
-                label: d.name,
-              }))}
-            />
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Select
-              label="Impact on Production"
-              value={issueImpact}
-              onChange={(e) => setIssueImpact(e.target.value as IssueImpact)}
-              options={ISSUE_IMPACT_OPTIONS.map((imp) => ({
-                value: imp,
-                label: imp,
-              }))}
-            />
-            <Input
-              label="Assigned Owner / Department"
-              value={issueOwner}
-              onChange={(e) => setIssueOwner(e.target.value)}
-            />
-          </div>
+          <Select
+            label="Problem Type"
+            value={issueCategory}
+            onChange={(e) => setIssueCategory(e.target.value)}
+            options={ISSUE_CATEGORY_OPTIONS.map((c) => ({
+              value: c,
+              label: c,
+            }))}
+          />
+          <Select
+            label="How Urgent Is It?"
+            value={issueImpact}
+            onChange={(e) => setIssueImpact(e.target.value as IssueImpact)}
+            options={ISSUE_IMPACT_OPTIONS.map((imp) => ({
+              value: imp,
+              label: imp,
+            }))}
+          />
           <Textarea
-            label="Issue Description"
-            placeholder="Describe the floor issue, machine condition, or material delay..."
+            label="What Happened?"
+            placeholder="Briefly explain the machine issue, material shortage, or delay..."
             value={issueDescription}
             onChange={(e) => {
               setIssueDescription(e.target.value);

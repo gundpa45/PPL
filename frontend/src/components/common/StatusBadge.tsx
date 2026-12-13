@@ -35,6 +35,7 @@ const STATUS_TONE_MAP: Record<string, BadgeTone> = {
   None: 'neutral',
   'Pending Rework': 'warning',
   'In Rework': 'info',
+  'Repair Completed': 'info',
   'Reinspected - Accepted': 'success',
   'Reinspected - Scrapped': 'danger',
 

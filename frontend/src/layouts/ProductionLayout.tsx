@@ -68,10 +68,10 @@ export function ProductionLayout() {
                     id="erp-info-title"
                     className="text-base font-semibold text-primary-navy"
                   >
-                    TalentEdge Infinity · Production Boundaries
+                    How Production Works in TalentEdge ERP
                   </h2>
                   <p className="text-xs text-text-secondary">
-                    Inter-module data ownership &amp; API integration overview
+                    Simple workflow from Production Order to Store handover
                   </p>
                 </div>
               </div>
@@ -87,26 +87,22 @@ export function ProductionLayout() {
 
             <div className="mt-4 space-y-3 text-sm text-text-secondary">
               <p>
-                Production manages manufacturing execution, operation progress,
-                output logging, quality &amp; rework, issues, finished goods
-                handover requests, and Production-owned masters.
+                One Production In-charge can manage orders, update units made,
+                check product quality, track repairs, and send accepted goods to
+                the Store.
               </p>
               <div className="rounded-lg border border-border-subtle bg-surface-muted p-3 text-xs space-y-1.5">
                 <p>
                   <strong className="text-primary-navy">Sales &amp; CRM:</strong>{' '}
-                  Owns Customers &amp; Sales Orders (read by Production).
+                  Provides confirmed customer orders.
                 </p>
                 <p>
-                  <strong className="text-primary-navy">SCM:</strong> Owns Material
-                  Master, Vendors, Purchasing, Inventory &amp; Finished Goods Receipt.
+                  <strong className="text-primary-navy">Store / SCM:</strong>{' '}
+                  Manages raw material stock and receives finished goods sent from Production.
                 </p>
                 <p>
-                  <strong className="text-primary-navy">WPMS:</strong> Owns
-                  Employees, Attendance, Shifts &amp; Workforce Submissions.
-                </p>
-                <p>
-                  <strong className="text-primary-navy">Production Planning:</strong>{' '}
-                  Separate future module; controlled manual release is enabled until Planning goes live.
+                  <strong className="text-primary-navy">Workforce (WPMS):</strong>{' '}
+                  Manages employee attendance and payroll separately.
                 </p>
               </div>
             </div>

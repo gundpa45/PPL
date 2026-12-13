@@ -20,20 +20,25 @@ export const ORDER_ORIGIN_OPTIONS = ['Planning', 'Manual'] as const;
 export const ISSUE_STATUS_OPTIONS = ['Open', 'In Progress', 'Resolved'] as const;
 
 export const ISSUE_CATEGORY_OPTIONS = [
+  'Machine Problem',
   'Material Shortage',
-  'Equipment / Tooling',
-  'Quality Hold',
-  'Power / Utility',
-  'Workforce Availability',
-  'Specification Clarification',
+  'Production Delay',
+  'Product Defect',
+  'Other',
 ] as const;
 
-export const ISSUE_IMPACT_OPTIONS = ['Low', 'Medium', 'High', 'Line Stoppage'] as const;
+export const ISSUE_IMPACT_OPTIONS = [
+  'Low',
+  'Medium',
+  'High',
+  'Line Stoppage',
+] as const;
 
 export const REWORK_STATUS_OPTIONS = [
   'None',
   'Pending Rework',
   'In Rework',
+  'Repair Completed',
   'Reinspected - Accepted',
   'Reinspected - Scrapped',
 ] as const;

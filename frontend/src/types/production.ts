@@ -31,6 +31,7 @@ export type ReworkStatus =
   | 'None'
   | 'Pending Rework'
   | 'In Rework'
+  | 'Repair Completed'
   | 'Reinspected - Accepted'
   | 'Reinspected - Scrapped';
 
@@ -156,6 +157,15 @@ export interface ProductionAlert {
   targetPath: string;
 }
 
+export interface ReworkCycleEntry {
+  id: string;
+  action: string;
+  statusAfter: ReworkStatus;
+  notes: string;
+  performedBy: string;
+  timestamp: string;
+}
+
 export interface QualityInspection {
   id: string;
   inspectionNumber: string;
@@ -169,7 +179,9 @@ export interface QualityInspection {
   inspectedQty: number;
   acceptedQty: number;
   rejectedQty: number;
+  originalRejectedQty: number;
   reworkQty: number;
+  repairedQty: number;
   defectCategory: string;
   remarks: string;
   inspector: string;
@@ -177,8 +189,11 @@ export interface QualityInspection {
   status: InspectionStatus;
   reworkStatus: ReworkStatus;
   reworkRemarks?: string;
+  repairedBy?: string;
+  repairCompletedAt?: string;
   reinspectedBy?: string;
   reinspectionDate?: string;
+  reworkHistory?: ReworkCycleEntry[];
 }
 
 export interface ProductionIssue {
@@ -283,10 +298,26 @@ export interface DowntimeReasonMaster {
   status: MasterStatus;
 }
 
+export interface PendingHomeTask {
+  id: string;
+  title: string;
+  subtitle: string;
+  actionLabel: string;
+  targetPath: string;
+  category: 'production' | 'quality' | 'repair' | 'store' | 'attention';
+}
+
 export interface DashboardSnapshot {
   isMockMode: boolean;
   referenceDate: string;
   kpis: ProductionKpiSummary;
+  homeSummary: {
+    ongoingOrders: number;
+    ordersRequiringAttention: number;
+    pendingQualityChecks: number;
+    productsReadyForStore: number;
+  };
+  pendingTasks: PendingHomeTask[];
   statusBreakdown: Array<{ status: OrderStatus; count: number }>;
   outputTrend: OutputTrendPoint[];
   activeOrders: ProductionOrder[];

@@ -1,14 +1,11 @@
 import type { ProductionPermission, ProductionRole } from '@/constants/permissions';
 
 export type NavSectionId =
-  | 'dashboard'
-  | 'production-orders'
-  | 'production-execution'
-  | 'quality-rework'
-  | 'production-issues'
-  | 'finished-goods-handover'
-  | 'production-masters'
-  | 'reports';
+  | 'home'
+  | 'my-orders'
+  | 'quality-check'
+  | 'send-to-store'
+  | 'more';
 
 export interface NavItem {
   id: NavSectionId;

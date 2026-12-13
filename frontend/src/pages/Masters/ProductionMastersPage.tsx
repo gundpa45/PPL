@@ -410,22 +410,22 @@ export function ProductionMastersPage() {
   };
 
   const tabs: TabOption<MasterTab>[] = [
-    { id: 'operations', label: 'Operation Master', count: operations.length },
-    { id: 'routings', label: 'Routing / Process', count: routings.length },
-    { id: 'work-centres', label: 'Work Centres', count: workCentres.length },
+    { id: 'operations', label: 'Work Steps', count: operations.length },
+    { id: 'routings', label: 'Product Step Sequences', count: routings.length },
+    { id: 'work-centres', label: 'Work Areas', count: workCentres.length },
     {
       id: 'quality-parameters',
-      label: 'Quality Parameters',
+      label: 'Quality Check Rules',
       count: qualityParams.length,
     },
     {
       id: 'defect-reasons',
-      label: 'Defect / Rejection Reasons',
+      label: 'Defect Reasons',
       count: defectReasons.length,
     },
     {
       id: 'downtime-reasons',
-      label: 'Status & Downtime Reasons',
+      label: 'Stoppage & Status Reasons',
       count: downtimeReasons.length,
     },
   ];
@@ -491,8 +491,8 @@ export function ProductionMastersPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Production Masters"
-        description="Maintain Production-owned operations, routings, work centres, quality parameters, defect codes, and downtime reasons."
+        title="Production Settings"
+        description="Configure standard work steps, work areas, quality check rules, defect reasons, and stoppage reasons."
         actions={
           canManage ? (
             <Button
@@ -500,15 +500,15 @@ export function ProductionMastersPage() {
               leftIcon={<Plus className="h-4 w-4" />}
               onClick={openCreateModal}
             >
-              Add Master Record
+              Add Setting
             </Button>
           ) : (
-            <Badge tone="neutral">Read-Only for {user.roleLabel}</Badge>
+            <Badge tone="neutral">Admin Only to Edit ({user.roleLabel})</Badge>
           )
         }
       />
 
-      <MockModeNotice contextNote="Production Masters updates persist in session storage and immediately populate dropdowns in Execution, Quality, and Issues." />
+      <MockModeNotice contextNote="Production Settings are kept under More so daily screens stay simple. Switch to ERP Admin in the top-right menu (dev mode) to edit settings." />
 
       {/* Shared Master Ownership Notice */}
       <div className="flex items-start gap-3 rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { ChevronDown, ChevronRight, HelpCircle, Lock, Settings, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, HelpCircle, Lock, X } from 'lucide-react';
 import { BrandMark } from '@/components/common';
 import { useAuth } from '@/context/AuthContext';
 import { PRODUCTION_NAV_ITEMS } from '@/routes/navigation';
@@ -19,9 +19,12 @@ export function Sidebar({
 }: SidebarProps) {
   const location = useLocation();
   const { hasPermission } = useAuth();
-  const [mastersExpanded, setMastersExpanded] = useState(
-    location.pathname.startsWith('/masters'),
-  );
+  const isMoreRoute =
+    location.pathname.startsWith('/reports') ||
+    location.pathname.startsWith('/masters') ||
+    location.pathname.startsWith('/issues');
+
+  const [moreExpanded, setMoreExpanded] = useState(isMoreRoute);
 
   const navContent = (
     <div className="flex h-full flex-col bg-primary-navy text-white">
@@ -37,25 +40,21 @@ export function Sidebar({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-4">
-        <p className="mb-2 px-3 text-[11px] font-semibold tracking-wider text-white/55 uppercase">
-          Production Module
+      <div className="flex-1 overflow-y-auto px-3 py-5">
+        <p className="mb-2.5 px-3 text-[11px] font-semibold tracking-wider text-white/55 uppercase">
+          Production
         </p>
-        <nav aria-label="Primary navigation" className="space-y-1">
+        <nav aria-label="Primary navigation" className="space-y-1.5">
           {PRODUCTION_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const allowed = hasPermission(item.requiredPermission);
-            const hasChildren = Boolean(item.children?.length);
-            const isMastersActive =
-              item.id === 'production-masters' &&
-              location.pathname.startsWith('/masters');
 
             if (!allowed) {
               return (
                 <div
                   key={item.id}
-                  title="Not available for the active role"
-                  className="flex items-center justify-between rounded-lg px-3 py-2 text-sm text-white/40 cursor-not-allowed"
+                  title="Not available for your current account"
+                  className="flex items-center justify-between rounded-lg px-3 py-2.5 text-sm text-white/40 cursor-not-allowed"
                 >
                   <span className="flex items-center gap-3 truncate">
                     <Icon className="h-4.5 w-4.5 shrink-0 text-white/35" />
@@ -66,74 +65,68 @@ export function Sidebar({
               );
             }
 
-            if (hasChildren && item.children) {
+            if (item.children && item.children.length > 0) {
               return (
-                <div key={item.id} className="space-y-1">
-                  <div className="flex items-center gap-1">
-                    <NavLink
-                      to={item.path}
-                      onClick={() => {
-                        setMastersExpanded(true);
-                        onCloseMobile();
-                      }}
-                      className={() =>
-                        cn(
-                          'group flex flex-1 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150',
-                          isMastersActive
-                            ? 'bg-brand-teal text-white shadow-xs'
-                            : 'text-white/80 hover:bg-white/10 hover:text-white',
-                        )
-                      }
-                    >
-                      <Icon
-                        className={cn(
-                          'h-4.5 w-4.5 shrink-0',
-                          isMastersActive
-                            ? 'text-white'
-                            : 'text-light-aqua/80 group-hover:text-white',
-                        )}
-                      />
+                <div key={item.id} className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setMoreExpanded((prev) => !prev)}
+                    aria-expanded={moreExpanded}
+                    className={cn(
+                      'flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150 cursor-pointer',
+                      isMoreRoute
+                        ? 'bg-white/12 text-light-aqua'
+                        : 'text-white/80 hover:bg-white/10 hover:text-white',
+                    )}
+                  >
+                    <span className="flex items-center gap-3 truncate">
+                      <Icon className="h-4.5 w-4.5 shrink-0 text-light-aqua/85" />
                       <span className="truncate">{item.label}</span>
-                    </NavLink>
-                    <button
-                      type="button"
-                      onClick={() => setMastersExpanded((prev) => !prev)}
-                      className="rounded-lg p-2 text-white/70 hover:bg-white/10 hover:text-white cursor-pointer"
-                      aria-label="Toggle Production Masters sub-navigation"
-                      aria-expanded={mastersExpanded}
-                    >
-                      {mastersExpanded ? (
-                        <ChevronDown className="h-4 w-4" />
-                      ) : (
-                        <ChevronRight className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
+                    </span>
+                    {moreExpanded ? (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-white/70" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 shrink-0 text-white/70" />
+                    )}
+                  </button>
 
-                  {mastersExpanded && (
-                    <div className="ml-4 space-y-0.5 border-l border-white/15 pl-3">
-                      {item.children.map((child) => (
-                        <NavLink
-                          key={child.id}
-                          to={child.path}
-                          onClick={onCloseMobile}
-                          className={({ isActive }) =>
-                            cn(
-                              'block rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
-                              isActive
-                                ? 'bg-white/15 text-light-aqua'
-                                : 'text-white/70 hover:bg-white/8 hover:text-white',
-                            )
-                          }
-                        >
-                          {child.label}
-                        </NavLink>
-                      ))}
+                  {moreExpanded && (
+                    <div className="mt-1 ml-4 space-y-1 border-l border-white/15 pl-3">
+                      {item.children.map((child) => {
+                        const ChildIcon = child.icon;
+                        const childAllowed = hasPermission(
+                          child.requiredPermission,
+                        );
+                        if (!childAllowed) return null;
+                        return (
+                          <NavLink
+                            key={child.id}
+                            to={child.path}
+                            onClick={onCloseMobile}
+                            className={({ isActive }) =>
+                              cn(
+                                'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors',
+                                isActive
+                                  ? 'bg-brand-teal text-white'
+                                  : 'text-white/75 hover:bg-white/10 hover:text-white',
+                              )
+                            }
+                          >
+                            <ChildIcon className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{child.label}</span>
+                          </NavLink>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
               );
             }
+
+            const isOrdersGroupActive =
+              item.id === 'my-orders' &&
+              (location.pathname.startsWith('/orders') ||
+                location.pathname.startsWith('/execution'));
 
             return (
               <NavLink
@@ -144,7 +137,7 @@ export function Sidebar({
                 className={({ isActive }) =>
                   cn(
                     'group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150',
-                    isActive
+                    isActive || isOrdersGroupActive
                       ? 'bg-brand-teal text-white shadow-xs'
                       : 'text-white/80 hover:bg-white/10 hover:text-white',
                   )
@@ -155,7 +148,7 @@ export function Sidebar({
                     <Icon
                       className={cn(
                         'h-4.5 w-4.5 shrink-0',
-                        isActive
+                        isActive || isOrdersGroupActive
                           ? 'text-white'
                           : 'text-light-aqua/80 group-hover:text-white',
                       )}
@@ -169,29 +162,19 @@ export function Sidebar({
         </nav>
       </div>
 
-      <div className="border-t border-white/10 p-3 space-y-1">
-        <button
-          type="button"
-          onClick={onOpenSettingsNotice}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs text-white/75 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
-        >
-          <Settings className="h-4 w-4 shrink-0 text-light-aqua/80" />
-          <span>ERP Module Architecture</span>
-        </button>
+      <div className="border-t border-white/10 p-3 space-y-2">
         <button
           type="button"
           onClick={onOpenSettingsNotice}
           className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs text-white/75 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
         >
           <HelpCircle className="h-4 w-4 shrink-0 text-light-aqua/80" />
-          <span>Ownership &amp; Integration Guide</span>
+          <span>How Production Works</span>
         </button>
 
-        <div className="mt-2 rounded-lg bg-white/6 px-3 py-2 text-[11px] leading-relaxed text-white/70">
+        <div className="rounded-lg bg-white/6 px-3 py-2 text-[11px] leading-relaxed text-white/70">
           <p className="font-semibold text-light-aqua">TalentEdge Infinity ERP</p>
-          <p className="mt-0.5">
-            Plan Smarter. Coordinate Better. Deliver with Confidence.
-          </p>
+          <p className="mt-0.5">Simple to understand. Easy to operate.</p>
         </div>
       </div>
     </div>

@@ -1,38 +1,53 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  AlertOctagon,
   ArrowLeft,
   Boxes,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   Factory,
   History,
-  Layers,
+  Info,
+  PackageCheck,
   PlayCircle,
   ShieldCheck,
+  Wrench,
 } from 'lucide-react';
 import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   EmptyState,
   ErrorState,
   Input,
   MockModeNotice,
   Modal,
   PageHeader,
+  Select,
   StatusBadge,
   Tabs,
+  Textarea,
   type TabOption,
 } from '@/components/common';
+import {
+  ISSUE_CATEGORY_OPTIONS,
+  ISSUE_IMPACT_OPTIONS,
+} from '@/constants/production';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import {
+  createProductionIssue,
   fetchProductionOrderDetails,
+  finishProductionOrder,
   submitMaterialRequestToScm,
 } from '@/services/production';
 import type {
   FinishedGoodsHandover,
+  IssueImpact,
   OrderHistoryEvent,
   OrderMaterialItem,
   OrderOperation,
@@ -41,8 +56,10 @@ import type {
   QualityInspection,
 } from '@/types';
 import {
-  computeCompletionPercent,
-  computeRemainingQty,
+  computeOrderQuantitySnapshot,
+  computeSequentialOperationSummaries,
+} from '@/utils/productionQuantities';
+import {
   formatDateTime,
   formatNumber,
   formatShortDate,
@@ -51,16 +68,17 @@ import {
 type DetailTab =
   | 'overview'
   | 'materials'
-  | 'operations'
-  | 'quality'
+  | 'work-progress'
+  | 'quality-check'
   | 'history';
 
 export function ProductionOrderDetailPage() {
   const { orderId = '' } = useParams<{ orderId: string }>();
-  const { user, hasPermission } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [showAdvancedInfo, setShowAdvancedInfo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [order, setOrder] = useState<ProductionOrder | null>(null);
@@ -71,12 +89,27 @@ export function ProductionOrderDetailPage() {
   const [handovers, setHandovers] = useState<FinishedGoodsHandover[]>([]);
   const [history, setHistory] = useState<OrderHistoryEvent[]>([]);
 
+  // Material request modal
   const [requestTarget, setRequestTarget] = useState<OrderMaterialItem | null>(
     null,
   );
   const [requestQty, setRequestQty] = useState<string>('1');
   const [requestError, setRequestError] = useState<string | null>(null);
   const [submittingReq, setSubmittingReq] = useState(false);
+
+  // Finish Production confirm
+  const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+
+  // Direct "Report a Problem" modal from the Order page
+  const [problemOpen, setProblemOpen] = useState(false);
+  const [problemCategory, setProblemCategory] = useState<string>(
+    ISSUE_CATEGORY_OPTIONS[0],
+  );
+  const [problemImpact, setProblemImpact] = useState<IssueImpact>('Medium');
+  const [problemDesc, setProblemDesc] = useState('');
+  const [problemError, setProblemError] = useState<string | null>(null);
+  const [submittingProblem, setSubmittingProblem] = useState(false);
 
   const loadDetails = useCallback(async () => {
     setLoading(true);
@@ -96,9 +129,7 @@ export function ProductionOrderDetailPage() {
       }
     } catch (err) {
       setLoadError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load production order details.',
+        err instanceof Error ? err.message : 'Unable to load order details.',
       );
     } finally {
       setLoading(false);
@@ -129,21 +160,80 @@ export function ProductionOrderDetailPage() {
       );
       showToast({
         tone: 'success',
-        title: 'Material Request Sent to SCM',
-        description: `Requested ${qtyNum} ${requestTarget.uom} of ${requestTarget.materialName}. SCM will process the warehouse issue.`,
+        title: 'Material Request Sent to Store (SCM)',
+        description: `Requested ${qtyNum} ${requestTarget.uom} of ${requestTarget.materialName}.`,
       });
       setRequestTarget(null);
       await loadDetails();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Invalid quantity.';
       setRequestError(msg);
-      showToast({
-        tone: 'error',
-        title: 'Request Failed',
-        description: msg,
-      });
+      showToast({ tone: 'error', title: 'Request Failed', description: msg });
     } finally {
       setSubmittingReq(false);
+    }
+  };
+
+  const handleFinishProduction = async () => {
+    if (!order || finishing) return;
+    setFinishing(true);
+    try {
+      await finishProductionOrder(order.id, user.name);
+      setConfirmFinishOpen(false);
+      showToast({
+        tone: 'success',
+        title: `Production Finished for ${order.orderNumber}`,
+        description: 'You can now check product quality or send accepted goods to Store.',
+      });
+      await loadDetails();
+    } catch (err) {
+      setConfirmFinishOpen(false);
+      showToast({
+        tone: 'error',
+        title: 'Cannot Finish Production Yet',
+        description:
+          err instanceof Error ? err.message : 'Check remaining units.',
+      });
+    } finally {
+      setFinishing(false);
+    }
+  };
+
+  const handleReportProblem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!order || submittingProblem) return;
+    if (!problemDesc.trim()) {
+      setProblemError('Please describe the problem.');
+      return;
+    }
+    setProblemError(null);
+    setSubmittingProblem(true);
+    try {
+      const firstOp = operations[0];
+      const created = await createProductionIssue({
+        orderId: order.id,
+        operationCode: firstOp?.operationCode ?? 'GENERAL',
+        category: problemCategory,
+        downtimeReason: problemCategory,
+        description: problemDesc,
+        impact: problemImpact,
+        assignedOwner: order.assignedSupervisor,
+        reportedBy: user.name,
+      });
+      setProblemOpen(false);
+      setProblemDesc('');
+      showToast({
+        tone: 'success',
+        title: `Problem Reported (${created.issueNumber})`,
+        description: 'Saved to order history and Production Issues History.',
+      });
+      await loadDetails();
+    } catch (err) {
+      setProblemError(
+        err instanceof Error ? err.message : 'Unable to save problem.',
+      );
+    } finally {
+      setSubmittingProblem(false);
     }
   };
 
@@ -165,11 +255,11 @@ export function ProductionOrderDetailPage() {
       <Card title="Order Not Found">
         <EmptyState
           icon={<ClipboardList className="h-6 w-6" />}
-          title="Production Order could not be located"
-          description="The requested order reference does not exist in the current session."
+          title="Production Order could not be found"
+          description="Return to My Production Orders to choose an active order."
           action={
             <Link to="/orders">
-              <Button variant="primary">Back to Production Orders</Button>
+              <Button variant="primary">Back to My Production Orders</Button>
             </Link>
           }
         />
@@ -177,39 +267,99 @@ export function ProductionOrderDetailPage() {
     );
   }
 
-  const remaining = computeRemainingQty(order.targetQty, order.producedQty);
-  const progressPct = computeCompletionPercent(
-    order.producedQty,
+  const orderSnapshot = computeOrderQuantitySnapshot(order, operations, inspections);
+  const opSummaries = computeSequentialOperationSummaries(
     order.targetQty,
+    operations,
   );
+  const remaining = orderSnapshot.unitsStillToComplete;
+  const progressPct = orderSnapshot.progressPercent;
+  const waitingForQuality = orderSnapshot.awaitingFirstInspection;
+  const hasOpenRepair = inspections.some(
+    (q) =>
+      q.reworkStatus === 'Pending Rework' ||
+      q.reworkStatus === 'In Rework' ||
+      q.reworkStatus === 'Repair Completed',
+  );
+  const readyForStore = orderSnapshot.availableForStore;
+
+  // 6-step guided workflow status
+  const step1Done = true; // Order reviewed once opened
+  const step2Done = order.producedQty >= order.targetQty;
+  const step3Done = order.producedQty > 0 && waitingForQuality === 0;
+  const step4Needed = hasOpenRepair || order.reworkQty > 0;
+  const step4Done = !step4Needed && (order.acceptedQty > 0 || step3Done);
+  const step5Done = order.status === 'Completed';
+  const step6Done =
+    order.acceptedQty > 0 && order.handedOverQty >= order.acceptedQty;
+
+  const workflowSteps = [
+    {
+      num: 1,
+      label: 'Review Order',
+      done: step1Done,
+      current: !step2Done && order.status === 'Pending',
+    },
+    {
+      num: 2,
+      label: 'Update Production',
+      done: step2Done,
+      current: !step2Done && order.status !== 'Pending',
+    },
+    {
+      num: 3,
+      label: 'Check Product Quality',
+      done: step3Done,
+      current: step2Done && !step3Done,
+    },
+    {
+      num: 4,
+      label: 'Repair Products if Needed',
+      done: step4Done,
+      current: step4Needed,
+      optional: !step4Needed,
+    },
+    {
+      num: 5,
+      label: 'Finish Production',
+      done: step5Done,
+      current: step2Done && !step5Done && !step4Needed,
+    },
+    {
+      num: 6,
+      label: 'Send Accepted Products to Store',
+      done: step6Done,
+      current: readyForStore > 0 && !step6Done,
+    },
+  ];
 
   const tabs: TabOption<DetailTab>[] = [
     {
       id: 'overview',
-      label: 'Order & Approved BOM',
-      icon: <Layers className="h-3.5 w-3.5" />,
+      label: 'Order Information',
+      icon: <Info className="h-3.5 w-3.5" />,
     },
     {
       id: 'materials',
-      label: 'Material Readiness (SCM)',
+      label: 'Materials',
       count: materials.length,
       icon: <Boxes className="h-3.5 w-3.5" />,
     },
     {
-      id: 'operations',
-      label: 'Manufacturing Operations',
+      id: 'work-progress',
+      label: 'Work Progress',
       count: operations.length,
       icon: <Factory className="h-3.5 w-3.5" />,
     },
     {
-      id: 'quality',
-      label: 'Quality & Handover',
+      id: 'quality-check',
+      label: 'Quality Check',
       count: inspections.length,
       icon: <ShieldCheck className="h-3.5 w-3.5" />,
     },
     {
       id: 'history',
-      label: 'Order History',
+      label: 'History',
       count: history.length,
       icon: <History className="h-3.5 w-3.5" />,
     },
@@ -218,15 +368,9 @@ export function ProductionOrderDetailPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={order.orderNumber}
-        description={`${order.productName} (${order.productCode}) · Customer: ${order.customerName}`}
-        meta={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <StatusBadge status={order.status} />
-            <StatusBadge status={order.priority} />
-            <StatusBadge status={order.origin} />
-          </div>
-        }
+        title={`${order.orderNumber} — ${order.productName}`}
+        description={`Customer: ${order.customerName} · Due ${formatShortDate(order.dueDate)}`}
+        meta={<StatusBadge status={order.status} />}
         actions={
           <>
             <Link to="/orders">
@@ -234,249 +378,284 @@ export function ProductionOrderDetailPage() {
                 All Orders
               </Button>
             </Link>
-            {order.status !== 'Completed' && hasPermission('execution:view') && (
-              <Link to={`/execution?orderId=${order.id}`}>
-                <Button
-                  variant="primary"
-                  leftIcon={<PlayCircle className="h-4 w-4" />}
-                >
-                  Open in Execution
-                </Button>
-              </Link>
-            )}
+            <Button
+              variant="outline"
+              className="border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]/40"
+              leftIcon={<AlertOctagon className="h-4 w-4" />}
+              onClick={() => {
+                setProblemError(null);
+                setProblemOpen(true);
+              }}
+            >
+              Report a Problem
+            </Button>
           </>
         }
       />
 
       <MockModeNotice />
 
-      {/* Top Quantity Summary Strip */}
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6">
-        <div className="te-card p-3.5">
-          <p className="text-[11px] font-medium text-text-secondary">Target Qty</p>
-          <p className="mt-1 text-xl font-bold text-primary-navy">
+      {/* Simple 5-Number Summary (Manufacturing vs Quality cleanly separated) */}
+      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="te-card p-4">
+          <p className="text-xs text-text-secondary">Quantity to Make</p>
+          <p className="mt-1 text-2xl font-bold text-primary-navy">
             {formatNumber(order.targetQty)}
           </p>
         </div>
-        <div className="te-card p-3.5">
-          <p className="text-[11px] font-medium text-text-secondary">
-            Produced Qty ({progressPct}%)
+        <div className="te-card p-4">
+          <p className="text-xs text-text-secondary">
+            Fully Completed Units ({progressPct}%)
           </p>
-          <p className="mt-1 text-xl font-bold text-deep-teal">
-            {formatNumber(order.producedQty)}
+          <p className="mt-1 text-2xl font-bold text-deep-teal">
+            {formatNumber(orderSnapshot.fullyCompletedUnits)}
           </p>
         </div>
-        <div className="te-card p-3.5">
-          <p className="text-[11px] font-medium text-text-secondary">
-            Remaining to Produce
-          </p>
-          <p className="mt-1 text-xl font-bold text-primary-navy">
+        <div className="te-card p-4">
+          <p className="text-xs text-text-secondary">Units Still to Complete</p>
+          <p className="mt-1 text-2xl font-bold text-primary-navy">
             {formatNumber(remaining)}
           </p>
         </div>
-        <div className="te-card p-3.5">
-          <p className="text-[11px] font-medium text-text-secondary">Accepted Qty</p>
-          <p className="mt-1 text-xl font-bold text-[#15803D]">
-            {formatNumber(order.acceptedQty)}
+        <div className="te-card p-4">
+          <p className="text-xs text-text-secondary">Awaiting Quality Check</p>
+          <p className="mt-1 text-2xl font-bold text-[#B45309]">
+            {formatNumber(waitingForQuality)}
           </p>
         </div>
-        <div className="te-card p-3.5">
-          <p className="text-[11px] font-medium text-text-secondary">Rejected Qty</p>
-          <p className="mt-1 text-xl font-bold text-[#B91C1C]">
-            {formatNumber(order.rejectedQty)}
+        <div className="te-card p-4 bg-light-aqua-soft/45">
+          <p className="text-xs font-medium text-deep-teal">
+            Passed Quality Check (For Store: {formatNumber(readyForStore)})
           </p>
-        </div>
-        <div className="te-card p-3.5">
-          <p className="text-[11px] font-medium text-text-secondary">
-            Handed Over to SCM
-          </p>
-          <p className="mt-1 text-xl font-bold text-primary-navy">
-            {formatNumber(order.handedOverQty)}
+          <p className="mt-1 text-2xl font-bold text-[#15803D]">
+            {formatNumber(orderSnapshot.passedQualityCheck)}
           </p>
         </div>
       </div>
 
-      {/* Visual Production Progress Timeline */}
+      {/* 6-Step Guided Order Workflow + Relevant Next Action */}
       <Card
-        title="Production Progress Timeline"
-        subtitle={`Sequential operation progress (${progressPct}% overall produced)`}
-        action={<Badge tone="info">{operations.length} Operations</Badge>}
+        title="Order Step-by-Step Guide"
+        subtitle="Follow these steps in order — only the actions relevant right now are shown"
       >
-        {operations.length === 0 ? (
-          <p className="text-xs text-text-secondary">
-            No operations configured for this order.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            {operations.map((op, index) => {
-              const opPct = computeCompletionPercent(op.producedQty, op.targetQty);
-              return (
-                <div
-                  key={op.id}
-                  className="relative rounded-xl border border-border-subtle bg-surface-muted/50 p-3.5"
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+          {workflowSteps.map((step) => (
+            <div
+              key={step.num}
+              className={`rounded-lg border p-3 text-xs ${
+                step.done
+                  ? 'border-[#BBF7D0] bg-[#DCFCE7]/35'
+                  : step.current
+                    ? 'border-brand-teal bg-light-aqua-soft'
+                    : 'border-border-subtle bg-surface-muted/50'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                    step.done
+                      ? 'bg-[#15803D] text-white'
+                      : step.current
+                        ? 'bg-brand-teal text-white'
+                        : 'bg-border-strong text-text-primary'
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-navy">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-navy text-[10px] font-bold text-white">
-                        {index + 1}
-                      </span>
-                      {op.operationName}
-                    </span>
-                    <StatusBadge status={op.status} />
-                  </div>
-                  <p className="mt-1.5 text-[11px] text-text-secondary">
-                    {op.workCentreName} ({op.workCentreCode})
-                  </p>
-                  <div className="mt-2.5 flex items-center justify-between text-xs">
-                    <span className="font-medium text-text-primary">
-                      {formatNumber(op.producedQty)} / {formatNumber(op.targetQty)}
-                    </span>
-                    <span className="font-semibold text-deep-teal">{opPct}%</span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-border-subtle">
-                    <div
-                      className="h-full rounded-full bg-brand-teal transition-all"
-                      style={{ width: `${opPct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                  {step.done ? '✓' : step.num}
+                </span>
+                <span className="text-[11px] font-medium text-text-secondary">
+                  {step.done
+                    ? 'Done'
+                    : step.current
+                      ? 'Next Step'
+                      : step.optional
+                        ? 'If Needed'
+                        : 'Pending'}
+                </span>
+              </div>
+              <p className="mt-2 font-semibold text-primary-navy leading-snug">
+                {step.label}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* Context-sensitive next actions based on current order state */}
+        <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-border-subtle pt-4">
+          {order.status !== 'Completed' && (
+            <Link to={`/execution?orderId=${order.id}`}>
+              <Button
+                variant="primary"
+                leftIcon={<PlayCircle className="h-4 w-4" />}
+              >
+                Update Production
+              </Button>
+            </Link>
+          )}
+
+          {waitingForQuality > 0 && (
+            <Link to={`/quality?orderId=${order.id}`}>
+              <Button
+                variant="secondary"
+                leftIcon={<ShieldCheck className="h-4 w-4" />}
+              >
+                Check Product Quality ({waitingForQuality} units)
+              </Button>
+            </Link>
+          )}
+
+          {step4Needed && (
+            <Link to="/quality?tab=repair">
+              <Button variant="outline" leftIcon={<Wrench className="h-4 w-4" />}>
+                Repair / Check Again
+              </Button>
+            </Link>
+          )}
+
+          {order.status !== 'Completed' && order.producedQty >= order.targetQty && (
+            <Button
+              variant="secondary"
+              leftIcon={<CheckCircle2 className="h-4 w-4" />}
+              onClick={() => setConfirmFinishOpen(true)}
+            >
+              Finish Production
+            </Button>
+          )}
+
+          {readyForStore > 0 && (
+            <Link to="/handover">
+              <Button
+                variant="primary"
+                leftIcon={<PackageCheck className="h-4 w-4" />}
+              >
+                Send Accepted Products to Store ({readyForStore})
+              </Button>
+            </Link>
+          )}
+        </div>
       </Card>
 
       <Tabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
 
-      {/* TAB 1: ORDER & APPROVED BOM */}
+      {/* 1. ORDER INFORMATION */}
       {activeTab === 'overview' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <Card title="Order Information" subtitle="Sales & schedule reference">
-            <dl className="grid grid-cols-2 gap-4 text-sm">
-              <div>
-                <dt className="text-xs text-text-secondary">Production Order #</dt>
-                <dd className="mt-0.5 font-semibold text-primary-navy">
-                  {order.orderNumber}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">
-                  Source Sales Order (Sales &amp; CRM)
-                </dt>
-                <dd className="mt-0.5 font-semibold text-primary-navy">
-                  {order.salesOrderRef}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">Customer</dt>
-                <dd className="mt-0.5 text-text-primary">{order.customerName}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">Order Source</dt>
-                <dd className="mt-0.5">
-                  <StatusBadge status={order.origin} />
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">Start Date</dt>
-                <dd className="mt-0.5 text-text-primary">
-                  {formatShortDate(order.startDate)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">Due Date</dt>
-                <dd className="mt-0.5 font-semibold text-primary-navy">
-                  {formatShortDate(order.dueDate)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">Assigned Supervisor</dt>
-                <dd className="mt-0.5 text-text-primary">
-                  {order.assignedSupervisor}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">Material Readiness</dt>
-                <dd className="mt-0.5">
-                  <StatusBadge status={order.materialReadiness} />
-                </dd>
-              </div>
-            </dl>
-            {order.notes && (
-              <div className="mt-4 rounded-lg border border-border-subtle bg-surface-muted p-3 text-xs text-text-secondary">
-                <strong className="text-primary-navy">Notes:</strong>{' '}
-                {order.notes}
-              </div>
-            )}
-          </Card>
+        <Card
+          title="Order Information"
+          subtitle="What we are making and when it is due"
+        >
+          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+            <div>
+              <dt className="text-xs text-text-secondary">Order Number</dt>
+              <dd className="mt-0.5 font-semibold text-primary-navy">
+                {order.orderNumber}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-text-secondary">Product Name</dt>
+              <dd className="mt-0.5 font-semibold text-primary-navy">
+                {order.productName}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-text-secondary">Customer</dt>
+              <dd className="mt-0.5 text-text-primary">{order.customerName}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-text-secondary">Quantity to Make</dt>
+              <dd className="mt-0.5 font-semibold text-primary-navy">
+                {formatNumber(order.targetQty)} {order.uom}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-text-secondary">Due Date</dt>
+              <dd className="mt-0.5 font-semibold text-primary-navy">
+                {formatShortDate(order.dueDate)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-text-secondary">Materials Available?</dt>
+              <dd className="mt-0.5">
+                <StatusBadge status={order.materialReadiness} />
+              </dd>
+            </div>
+          </dl>
 
-          <Card
-            title="Product & Approved BOM Information"
-            subtitle="Read-only reference from shared ERP Product & BOM master"
-            action={<Badge tone="navy">Read-Only Source</Badge>}
-          >
-            <dl className="grid grid-cols-2 gap-4 text-sm">
-              <div>
-                <dt className="text-xs text-text-secondary">Product Code</dt>
-                <dd className="mt-0.5 font-mono text-xs font-semibold text-primary-navy">
-                  {order.productCode}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">Unit of Measure</dt>
-                <dd className="mt-0.5 text-text-primary">{order.uom}</dd>
-              </div>
-              <div className="col-span-2">
-                <dt className="text-xs text-text-secondary">Product Name</dt>
-                <dd className="mt-0.5 font-semibold text-primary-navy">
-                  {order.productName}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">Approved BOM Ref</dt>
-                <dd className="mt-0.5 font-semibold text-deep-teal">
-                  {order.approvedBomRef}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-secondary">BOM Revision</dt>
-                <dd className="mt-0.5 font-semibold text-primary-navy">
-                  {order.bomRevision}
-                </dd>
-              </div>
-              <div className="col-span-2">
-                <dt className="text-xs text-text-secondary">
-                  Approved Engineering Specifications
-                </dt>
-                <dd className="mt-1 rounded-lg border border-border-subtle bg-surface-muted p-3 text-xs leading-relaxed text-text-primary">
-                  {order.specifications}
-                </dd>
-              </div>
-            </dl>
-          </Card>
-        </div>
+          <div className="mt-4 rounded-lg border border-border-subtle bg-surface-muted p-3.5 text-xs">
+            <p className="font-semibold text-primary-navy">
+              Approved Material List: {order.approvedBomRef} ({order.bomRevision})
+            </p>
+            <p className="mt-1 text-text-secondary">{order.specifications}</p>
+          </div>
+
+          {/* Progressive disclosure for optional advanced details */}
+          <div className="mt-4 border-t border-border-subtle pt-3">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedInfo((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-deep-teal hover:text-brand-teal cursor-pointer"
+            >
+              {showAdvancedInfo ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+              <span>
+                {showAdvancedInfo
+                  ? 'Hide Extra Order Details'
+                  : 'Show Extra Order Details'}
+              </span>
+            </button>
+
+            {showAdvancedInfo && (
+              <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                <div>
+                  <dt className="text-text-secondary">Customer Sales Order</dt>
+                  <dd className="mt-0.5 font-medium text-primary-navy">
+                    {order.salesOrderRef}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-text-secondary">Product Code</dt>
+                  <dd className="mt-0.5 font-mono text-primary-navy">
+                    {order.productCode}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-text-secondary">Start Date</dt>
+                  <dd className="mt-0.5 text-text-primary">
+                    {formatShortDate(order.startDate)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-text-secondary">Order Source</dt>
+                  <dd className="mt-0.5">
+                    <StatusBadge status={order.origin} />
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </div>
+        </Card>
       )}
 
-      {/* TAB 2: MATERIAL READINESS (SCM) */}
+      {/* 2. MATERIALS */}
       {activeTab === 'materials' && (
         <Card
-          title="Material Readiness Summary (SCM)"
-          subtitle="SCM owns inventory and warehouse issues. Production reads availability and submits material requests."
+          title="Materials Available?"
+          subtitle="Store (SCM) manages raw material stock. You can request materials from Store here."
           noPadding
           action={<StatusBadge status={order.materialReadiness} />}
         >
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px] text-left text-xs">
+            <table className="w-full min-w-[720px] text-left text-xs">
               <thead className="border-b border-border-subtle bg-surface-muted font-semibold text-text-secondary">
                 <tr>
-                  <th className="px-5 py-3">Material Code &amp; Name</th>
-                  <th className="px-3 py-3 text-right">Required</th>
-                  <th className="px-3 py-3 text-right">Available (SCM)</th>
-                  <th className="px-3 py-3 text-right">Reserved</th>
-                  <th className="px-3 py-3 text-right">Issued</th>
+                  <th className="px-5 py-3">Material</th>
+                  <th className="px-3 py-3 text-right">Needed</th>
+                  <th className="px-3 py-3 text-right">Available in Store</th>
+                  <th className="px-3 py-3 text-right">Already Issued</th>
                   <th className="px-3 py-3 text-right">Shortage</th>
-                  <th className="px-3 py-3">SCM References</th>
-                  <th className="px-5 py-3 text-right">Request</th>
+                  <th className="px-3 py-3">Store Reference</th>
+                  <th className="px-5 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
@@ -486,8 +665,8 @@ export function ProductionOrderDetailPage() {
                       <p className="font-semibold text-primary-navy">
                         {mat.materialName}
                       </p>
-                      <p className="font-mono text-[11px] text-text-secondary">
-                        {mat.materialCode} · {mat.uom}
+                      <p className="text-[11px] text-text-secondary">
+                        {mat.materialCode} ({mat.uom})
                       </p>
                     </td>
                     <td className="px-3 py-3 text-right font-semibold">
@@ -496,22 +675,17 @@ export function ProductionOrderDetailPage() {
                     <td className="px-3 py-3 text-right">
                       {formatNumber(mat.availableInScm)}
                     </td>
-                    <td className="px-3 py-3 text-right">
-                      {formatNumber(mat.reservedQty)}
-                    </td>
                     <td className="px-3 py-3 text-right font-medium text-deep-teal">
                       {formatNumber(mat.issuedQty)}
                     </td>
                     <td className="px-3 py-3 text-right font-semibold text-[#B91C1C]">
                       {mat.shortageQty > 0 ? formatNumber(mat.shortageQty) : '0'}
                     </td>
-                    <td className="px-3 py-3 space-y-0.5 text-[11px] text-text-secondary">
-                      {mat.issueReference && (
-                        <div>Issued: {mat.issueReference}</div>
-                      )}
+                    <td className="px-3 py-3 text-[11px] text-text-secondary">
+                      {mat.issueReference && <div>Issued: {mat.issueReference}</div>}
                       {mat.pendingRequestRef && (
                         <div className="font-medium text-deep-teal">
-                          Pending: {mat.pendingRequestRef}
+                          Requested: {mat.pendingRequestRef}
                         </div>
                       )}
                     </td>
@@ -543,51 +717,41 @@ export function ProductionOrderDetailPage() {
         </Card>
       )}
 
-      {/* TAB 3: MANUFACTURING OPERATIONS */}
-      {activeTab === 'operations' && (
+      {/* 3. WORK PROGRESS */}
+      {activeTab === 'work-progress' && (
         <Card
-          title="Routing & Operations Progress"
-          subtitle="Operation sequence, assigned work centres, and shop floor completion"
+          title="Work Progress"
+          subtitle="Work steps and units made for this order"
           noPadding
         >
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[740px] text-left text-xs">
+            <table className="w-full min-w-[680px] text-left text-xs">
               <thead className="border-b border-border-subtle bg-surface-muted font-semibold text-text-secondary">
                 <tr>
-                  <th className="px-5 py-3">Seq</th>
-                  <th className="px-4 py-3">Operation</th>
-                  <th className="px-4 py-3">Work Centre</th>
-                  <th className="px-4 py-3 text-right">Produced / Target</th>
+                  <th className="px-5 py-3">Work Step</th>
+                  <th className="px-4 py-3">Work Area</th>
+                  <th className="px-4 py-3 text-right">Completed in Step / Eligible Input</th>
+                  <th className="px-4 py-3 text-right">Units Left in This Step</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Last Updated</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
-                {operations.map((op) => (
+                {opSummaries.map(({ operation: op, eligibleInputQty, completedQty, remainingInStep }) => (
                   <tr key={op.id} className="hover:bg-surface-muted/50">
-                    <td className="px-5 py-3 font-mono font-semibold text-primary-navy">
-                      {op.sequence}
+                    <td className="px-5 py-3.5 font-semibold text-primary-navy">
+                      {op.operationName}
                     </td>
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-primary-navy">
-                        {op.operationName}
-                      </p>
-                      <p className="text-[11px] text-text-secondary">
-                        {op.operationCode}
-                      </p>
+                    <td className="px-4 py-3.5 text-text-primary">
+                      {op.workCentreName}
                     </td>
-                    <td className="px-4 py-3">
-                      <p className="text-text-primary">{op.workCentreName}</p>
-                      <p className="text-[11px] text-text-secondary">
-                        {op.workCentreCode}
-                      </p>
+                    <td className="px-4 py-3.5 text-right font-semibold text-primary-navy">
+                      {formatNumber(completedQty)} / {formatNumber(eligibleInputQty)}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold text-primary-navy">
-                      {formatNumber(op.producedQty)} /{' '}
-                      {formatNumber(op.targetQty)}
+                    <td className="px-4 py-3.5 text-right font-semibold text-deep-teal">
+                      {formatNumber(remainingInStep)}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3.5">
                       <StatusBadge status={op.status} />
                       {op.pauseReason && (
                         <p className="mt-1 text-[11px] text-[#92400E]">
@@ -595,22 +759,15 @@ export function ProductionOrderDetailPage() {
                         </p>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-[11px] text-text-secondary">
-                      <div>{formatDateTime(op.lastUpdatedAt)}</div>
-                      <div>by {op.lastUpdatedBy}</div>
-                    </td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="px-5 py-3.5 text-right">
                       {op.status !== 'Completed' ? (
                         <Link to={`/execution?orderId=${order.id}&opId=${op.id}`}>
                           <Button size="sm" variant="primary">
-                            Update Progress
+                            Update Production
                           </Button>
                         </Link>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#15803D]">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Done
-                        </span>
+                        <Badge tone="success">Finished</Badge>
                       )}
                     </td>
                   </tr>
@@ -621,23 +778,23 @@ export function ProductionOrderDetailPage() {
         </Card>
       )}
 
-      {/* TAB 4: QUALITY & HANDOVER */}
-      {activeTab === 'quality' && (
+      {/* 4. QUALITY CHECK */}
+      {activeTab === 'quality-check' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Card
-            title="Quality Inspection Records"
-            subtitle={`Accepted: ${order.acceptedQty} · Rejected: ${order.rejectedQty} · Active Rework: ${order.reworkQty}`}
+            title="Quality Check Summary"
+            subtitle={`Passed Quality Check: ${orderSnapshot.passedQualityCheck} · Failed Quality Check: ${orderSnapshot.failedQualityCheck} · Awaiting Check: ${waitingForQuality}`}
             action={
-              <Link to="/quality">
-                <Button size="sm" variant="outline">
-                  Open Quality &amp; Rework
+              <Link to={`/quality?orderId=${order.id}`}>
+                <Button size="sm" variant="primary">
+                  Open Quality Check
                 </Button>
               </Link>
             }
           >
             {inspections.length === 0 ? (
               <p className="text-xs text-text-secondary">
-                No quality inspections recorded for this order yet.
+                No quality checks recorded for this order yet.
               </p>
             ) : (
               <div className="space-y-3">
@@ -648,7 +805,7 @@ export function ProductionOrderDetailPage() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-primary-navy">
-                        {qi.inspectionNumber} ({qi.operationName})
+                        {qi.inspectionNumber} · {qi.operationName}
                       </span>
                       <div className="flex items-center gap-1.5">
                         <StatusBadge status={qi.status} />
@@ -658,8 +815,8 @@ export function ProductionOrderDetailPage() {
                       </div>
                     </div>
                     <p className="text-text-secondary">
-                      Inspected: {qi.inspectedQty} · Accepted: {qi.acceptedQty}{' '}
-                      · Rejected: {qi.rejectedQty}
+                      Units Checked: {qi.inspectedQty} · Passed: {qi.acceptedQty}{' '}
+                      · Failed: {qi.rejectedQty}
                     </p>
                     <p className="text-text-secondary">{qi.remarks}</p>
                   </div>
@@ -668,118 +825,105 @@ export function ProductionOrderDetailPage() {
             )}
           </Card>
 
-          <div className="space-y-6">
-            <Card
-              title="Finished Goods Handover to SCM"
-              subtitle={`Handed over: ${order.handedOverQty} of ${order.acceptedQty} accepted ${order.uom}`}
-              action={
+          <Card
+            title="Sent to Store & Reported Problems"
+            subtitle={`Sent to Store: ${order.handedOverQty} of ${order.acceptedQty} good units`}
+            action={
+              readyForStore > 0 && (
                 <Link to="/handover">
                   <Button size="sm" variant="outline">
-                    Open Handover
+                    Send to Store
                   </Button>
                 </Link>
-              }
-            >
-              {handovers.length === 0 ? (
-                <p className="text-xs text-text-secondary">
-                  No finished goods handover submissions recorded yet.
+              )
+            }
+          >
+            <div className="space-y-4 text-xs">
+              <div>
+                <p className="font-semibold text-primary-navy mb-2">
+                  Store Handovers
                 </p>
-              ) : (
-                <div className="space-y-2.5">
-                  {handovers.map((ho) => (
-                    <div
-                      key={ho.id}
-                      className="flex items-center justify-between rounded-lg border border-border-subtle p-3 text-xs"
-                    >
-                      <div>
-                        <p className="font-semibold text-primary-navy">
-                          {ho.handoverRef} · {formatNumber(ho.currentHandoverQty)}{' '}
-                          {ho.uom}
-                        </p>
-                        <p className="text-text-secondary">
-                          {formatShortDate(ho.handoverDate)} by {ho.submittedBy}
-                        </p>
+                {handovers.length === 0 ? (
+                  <p className="text-text-secondary">
+                    No units sent to Store yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {handovers.map((ho) => (
+                      <div
+                        key={ho.id}
+                        className="flex items-center justify-between rounded-lg border border-border-subtle p-2.5"
+                      >
+                        <div>
+                          <p className="font-semibold text-primary-navy">
+                            {ho.handoverRef} ·{' '}
+                            {formatNumber(ho.currentHandoverQty)} {ho.uom}
+                          </p>
+                          <p className="text-text-secondary">
+                            {formatShortDate(ho.handoverDate)}
+                          </p>
+                        </div>
+                        <StatusBadge status={ho.scmReceiptStatus} />
                       </div>
-                      <StatusBadge status={ho.scmReceiptStatus} />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Card>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-            <Card
-              title="Related Production Issues"
-              subtitle="Reported floor delays or holds"
-              action={
-                <Link to="/issues">
-                  <Button size="sm" variant="outline">
-                    View Issues
-                  </Button>
-                </Link>
-              }
-            >
-              {issues.length === 0 ? (
-                <p className="text-xs text-text-secondary">
-                  No production issues linked to this order.
+              <div>
+                <p className="font-semibold text-primary-navy mb-2">
+                  Problems Reported
                 </p>
-              ) : (
-                <div className="space-y-2.5">
-                  {issues.map((iss) => (
-                    <div
-                      key={iss.id}
-                      className="rounded-lg border border-border-subtle p-3 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-primary-navy">
-                          {iss.issueNumber} · {iss.category}
-                        </span>
-                        <StatusBadge status={iss.status} />
+                {issues.length === 0 ? (
+                  <p className="text-text-secondary">
+                    No problems reported for this order.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {issues.map((iss) => (
+                      <div
+                        key={iss.id}
+                        className="rounded-lg border border-border-subtle p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-primary-navy">
+                            {iss.category}
+                          </span>
+                          <StatusBadge status={iss.status} />
+                        </div>
+                        <p className="mt-1 text-text-secondary">
+                          {iss.description}
+                        </p>
                       </div>
-                      <p className="mt-1 text-text-secondary">
-                        {iss.description}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Card>
-          </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </Card>
         </div>
       )}
 
-      {/* TAB 5: CHRONOLOGICAL HISTORY */}
+      {/* 5. HISTORY */}
       {activeTab === 'history' && (
         <Card
-          title="Order Activity & Status History"
-          subtitle="Complete audit trail of status transitions, output entries, and cross-module requests"
+          title="Order History"
+          subtitle="Complete record of work updates, quality checks, repairs, and store handovers"
         >
           <ol className="divide-y divide-border-subtle">
             {history.map((event) => (
               <li key={event.id} className="py-3 first:pt-0 last:pb-0 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-primary-navy">
-                      {event.action}
-                    </span>
-                    {event.operationName && (
-                      <Badge tone="neutral">{event.operationName}</Badge>
-                    )}
-                    {event.previousStatus && event.newStatus && (
-                      <span className="text-text-secondary">
-                        {event.previousStatus} →{' '}
-                        <strong className="text-deep-teal">
-                          {event.newStatus}
-                        </strong>
-                      </span>
-                    )}
-                  </div>
+                  <span className="font-semibold text-primary-navy">
+                    {event.action}
+                  </span>
                   <span className="text-text-muted">
                     {formatDateTime(event.timestamp)}
                   </span>
                 </div>
                 <p className="mt-1 text-text-secondary">{event.remarks}</p>
                 <p className="mt-0.5 text-[11px] text-text-muted">
-                  Updated by {event.updatedBy}
+                  By {event.updatedBy}
                 </p>
               </li>
             ))}
@@ -787,11 +931,11 @@ export function ProductionOrderDetailPage() {
         </Card>
       )}
 
-      {/* Submit Material Request Modal */}
+      {/* Request Material from Store Modal */}
       <Modal
         open={Boolean(requestTarget)}
         onClose={() => setRequestTarget(null)}
-        title="Submit Material Issue Request to SCM"
+        title="Request Material from Store"
         subtitle={
           requestTarget
             ? `${requestTarget.materialName} (${requestTarget.materialCode})`
@@ -813,7 +957,7 @@ export function ProductionOrderDetailPage() {
               form="scm-material-request-form"
               disabled={submittingReq}
             >
-              {submittingReq ? 'Submitting...' : 'Submit Request to SCM'}
+              {submittingReq ? 'Sending...' : 'Send Request to Store'}
             </Button>
           </>
         }
@@ -822,14 +966,15 @@ export function ProductionOrderDetailPage() {
           <form
             id="scm-material-request-form"
             onSubmit={handleRequestMaterial}
+            noValidate
             className="space-y-4 text-xs"
           >
             <div className="rounded-lg border border-light-aqua bg-light-aqua-soft p-3 text-deep-teal">
-              SCM owns inventory and warehouse stock issues. Submitting this
-              request notifies SCM without modifying SCM inventory directly.
+              This sends a request to Store (SCM) so they can issue the required
+              materials.
             </div>
             <Input
-              label={`Requested Quantity (${requestTarget.uom})`}
+              label={`Quantity to Request (${requestTarget.uom})`}
               type="number"
               min={1}
               step={1}
@@ -844,6 +989,89 @@ export function ProductionOrderDetailPage() {
           </form>
         )}
       </Modal>
+
+      {/* Report a Problem Directly from Order */}
+      <Modal
+        open={problemOpen}
+        onClose={() => setProblemOpen(false)}
+        title="Report a Problem"
+        subtitle={`Order ${order.orderNumber} · ${order.productName}`}
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setProblemOpen(false)}
+              disabled={submittingProblem}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="order-problem-form"
+              disabled={submittingProblem}
+            >
+              {submittingProblem ? 'Saving...' : 'Save Problem'}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="order-problem-form"
+          onSubmit={handleReportProblem}
+          noValidate
+          className="space-y-4"
+        >
+          <Select
+            label="Problem Type"
+            required
+            value={problemCategory}
+            onChange={(e) => setProblemCategory(e.target.value)}
+            options={ISSUE_CATEGORY_OPTIONS.map((c) => ({
+              value: c,
+              label: c,
+            }))}
+          />
+          <Select
+            label="How Urgent Is It?"
+            required
+            value={problemImpact}
+            onChange={(e) => setProblemImpact(e.target.value as IssueImpact)}
+            options={ISSUE_IMPACT_OPTIONS.map((i) => ({
+              value: i,
+              label: i,
+            }))}
+          />
+          <Textarea
+            label="What Happened?"
+            placeholder="Briefly explain the machine issue, material delay, or product defect..."
+            value={problemDesc}
+            onChange={(e) => {
+              setProblemDesc(e.target.value);
+              setProblemError(null);
+            }}
+            error={problemError ?? undefined}
+            required
+          />
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmFinishOpen}
+        onCancel={() => setConfirmFinishOpen(false)}
+        onConfirm={handleFinishProduction}
+        isSubmitting={finishing}
+        title="Finish Production for This Order?"
+        confirmLabel="Finish Production"
+        message={
+          <p>
+            Mark production as <strong>Completed</strong> for{' '}
+            <strong>{order.orderNumber}</strong> ({formatNumber(order.producedQty)}{' '}
+            / {formatNumber(order.targetQty)} {order.uom} made)?
+          </p>
+        }
+      />
     </div>
   );
 }

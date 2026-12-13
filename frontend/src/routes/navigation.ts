@@ -1,105 +1,102 @@
 import {
   AlertOctagon,
   ClipboardList,
-  Database,
   FileBarChart2,
-  LayoutDashboard,
+  Home,
+  MoreHorizontal,
   PackageCheck,
-  PlayCircle,
+  Settings,
   ShieldCheck,
   type LucideIcon,
 } from 'lucide-react';
+import type { ProductionPermission } from '@/constants/permissions';
 import type { NavItem } from '@/types';
+
+export interface MoreSubItem {
+  id: string;
+  label: string;
+  path: string;
+  description: string;
+  requiredPermission: ProductionPermission;
+  icon: LucideIcon;
+}
 
 export interface ProductionNavConfig extends NavItem {
   icon: LucideIcon;
   shortLabel: string;
-  children?: Array<{
-    id: string;
-    label: string;
-    path: string;
-  }>;
+  children?: MoreSubItem[];
 }
 
 export const PRODUCTION_NAV_ITEMS: ProductionNavConfig[] = [
   {
-    id: 'dashboard',
-    label: 'Dashboard',
-    shortLabel: 'Dashboard',
+    id: 'home',
+    label: 'Home',
+    shortLabel: 'Home',
     path: '/',
-    description: 'Overview of manufacturing orders, execution, quality, and issues.',
+    description: 'What do I need to do today? Pending tasks and order overview.',
     requiredPermission: 'dashboard:view',
-    icon: LayoutDashboard,
+    icon: Home,
   },
   {
-    id: 'production-orders',
-    label: 'Production Orders',
-    shortLabel: 'Orders',
+    id: 'my-orders',
+    label: 'My Production Orders',
+    shortLabel: 'My Orders',
     path: '/orders',
-    description: 'Manage released and temporary manual production orders.',
+    description: 'View production orders, materials, progress, and update work.',
     requiredPermission: 'orders:view',
     icon: ClipboardList,
   },
   {
-    id: 'production-execution',
-    label: 'Production Execution',
-    shortLabel: 'Execution',
-    path: '/execution',
-    description: 'Start, pause, resume, complete operations, and record output.',
-    requiredPermission: 'execution:view',
-    icon: PlayCircle,
-  },
-  {
-    id: 'quality-rework',
-    label: 'Quality & Rework',
-    shortLabel: 'Quality',
+    id: 'quality-check',
+    label: 'Quality Check',
+    shortLabel: 'Quality Check',
     path: '/quality',
-    description: 'Record inspections, accepted/rejected quantities, defects, and rework.',
+    description: 'Check finished units, mark defective items for repair, and check again.',
     requiredPermission: 'quality:view',
     icon: ShieldCheck,
   },
   {
-    id: 'production-issues',
-    label: 'Production Issues',
-    shortLabel: 'Issues',
-    path: '/issues',
-    description: 'Track shop floor delays, downtime reasons, and issue resolution.',
-    requiredPermission: 'issues:view',
-    icon: AlertOctagon,
-  },
-  {
-    id: 'finished-goods-handover',
-    label: 'Finished Goods Handover',
-    shortLabel: 'Handover',
+    id: 'send-to-store',
+    label: 'Send to Store',
+    shortLabel: 'Send to Store',
     path: '/handover',
-    description: 'Submit accepted finished goods for SCM warehouse receipt.',
+    description: 'Send accepted good products to Store (SCM) for stock receipt.',
     requiredPermission: 'handover:view',
     icon: PackageCheck,
   },
   {
-    id: 'production-masters',
-    label: 'Production Masters',
-    shortLabel: 'Masters',
-    path: '/masters',
-    description: 'Configure Production-owned operations, routings, work centres, and codes.',
-    requiredPermission: 'masters:view',
-    icon: Database,
-    children: [
-      { id: 'operations', label: 'Operation Master', path: '/masters/operations' },
-      { id: 'routings', label: 'Routing / Process Master', path: '/masters/routings' },
-      { id: 'work-centres', label: 'Work Centre Master', path: '/masters/work-centres' },
-      { id: 'quality-params', label: 'Quality Parameter Master', path: '/masters/quality-parameters' },
-      { id: 'defect-reasons', label: 'Defect / Rejection Reasons', path: '/masters/defect-reasons' },
-      { id: 'downtime-reasons', label: 'Status & Downtime Reasons', path: '/masters/downtime-reasons' },
-    ],
-  },
-  {
-    id: 'reports',
-    label: 'Reports',
-    shortLabel: 'Reports',
+    id: 'more',
+    label: 'More',
+    shortLabel: 'More',
     path: '/reports',
-    description: 'Operational production, quality, rework, and downtime reports.',
+    description: 'Reports, Production Settings, and Production Issues History.',
     requiredPermission: 'reports:view',
-    icon: FileBarChart2,
+    icon: MoreHorizontal,
+    children: [
+      {
+        id: 'reports',
+        label: 'Reports',
+        path: '/reports',
+        description: 'Production output, quality, repair, and stoppage reports.',
+        requiredPermission: 'reports:view',
+        icon: FileBarChart2,
+      },
+      {
+        id: 'settings',
+        label: 'Production Settings',
+        path: '/masters',
+        description: 'Work steps, work areas, quality rules, and reason codes.',
+        requiredPermission: 'masters:view',
+        icon: Settings,
+      },
+      {
+        id: 'issues-history',
+        label: 'Production Issues History',
+        path: '/issues',
+        description: 'View and resolve reported shop floor problems.',
+        requiredPermission: 'issues:view',
+        icon: AlertOctagon,
+      },
+    ],
   },
 ];
