@@ -13,6 +13,7 @@ import type {
   QualityInspection,
   QualityParameterMaster,
   RoutingMaster,
+  SalesOrderVerificationLog,
   SharedProductReference,
   SharedSalesOrderReference,
   WorkCentreMaster,
@@ -62,6 +63,75 @@ export const SHARED_ERP_PRODUCTS: SharedProductReference[] = [
     specifications:
       'CRCA 1.6mm sheet enclosure, IP54 gasketed door, powder coat RAL 7035.',
   },
+  {
+    productCode: 'PRD-GS-D8',
+    productName: 'Drive Shaft Coupling D8',
+    uom: 'Units',
+    approvedBomRef: 'BOM-402',
+    bomRevision: 'Rev D',
+    specifications:
+      'EN24 alloy steel machined coupling, induction hardened keyway.',
+  },
+];
+
+export interface SharedBomMaterialLineMock {
+  productCode: string;
+  materialCode: string;
+  materialName: string;
+  uom: string;
+  qtyPerUnit: number;
+  availableInScm: number;
+}
+
+export const SHARED_BOM_MATERIALS: SharedBomMaterialLineMock[] = [
+  {
+    productCode: 'PRD-SB-M6',
+    materialCode: 'RM-SS304-4',
+    materialName: 'SS 304 Cold Rolled Sheet 4mm',
+    uom: 'Kg',
+    qtyPerUnit: 1.5,
+    availableInScm: 780,
+  },
+  {
+    productCode: 'PRD-VH-A2',
+    materialCode: 'RM-DI-400',
+    materialName: 'Ductile Iron Valve Casting Blank',
+    uom: 'Pcs',
+    qtyPerUnit: 1,
+    availableInScm: 440,
+  },
+  {
+    productCode: 'PRD-VH-A2',
+    materialCode: 'RM-GSK-18',
+    materialName: 'EPDM Flange Seal Kit 18mm',
+    uom: 'Sets',
+    qtyPerUnit: 1,
+    availableInScm: 500,
+  },
+  {
+    productCode: 'PRD-HM-H4',
+    materialCode: 'RM-AL6061-B',
+    materialName: '6061-T6 Aluminum Billet 120x120',
+    uom: 'Pcs',
+    qtyPerUnit: 1,
+    availableInScm: 290,
+  },
+  {
+    productCode: 'PRD-CP-C1',
+    materialCode: 'RM-CRCA-16',
+    materialName: 'CRCA Steel Sheet 1.6mm',
+    uom: 'Sheets',
+    qtyPerUnit: 1,
+    availableInScm: 140,
+  },
+  {
+    productCode: 'PRD-GS-D8',
+    materialCode: 'RM-EN24-R',
+    materialName: 'EN24 Alloy Steel Round Bar 85mm',
+    uom: 'Pcs',
+    qtyPerUnit: 1,
+    availableInScm: 340,
+  },
 ];
 
 export const SHARED_SALES_ORDERS: SharedSalesOrderReference[] = [
@@ -71,6 +141,11 @@ export const SHARED_SALES_ORDERS: SharedSalesOrderReference[] = [
     productCode: 'PRD-SB-M6',
     orderedQty: 80,
     promisedDate: '2026-12-11',
+    salesStatus: 'In Production',
+    verificationStatus: 'Verified',
+    verifiedBy: 'Rohan Deshmukh',
+    verifiedAt: '2026-12-06T09:45:00',
+    verificationRemarks: 'BOM-219 Rev A and laser cutting bay schedule verified.',
   },
   {
     salesOrderRef: 'SO-2026-8845',
@@ -78,6 +153,11 @@ export const SHARED_SALES_ORDERS: SharedSalesOrderReference[] = [
     productCode: 'PRD-VH-A2',
     orderedQty: 50,
     promisedDate: '2026-12-08',
+    salesStatus: 'In Production',
+    verificationStatus: 'Verified',
+    verifiedBy: 'Rohan Deshmukh',
+    verifiedAt: '2026-12-02T10:30:00',
+    verificationRemarks: 'Ductile iron casting stock and CNC Cell 2 capacity confirmed.',
   },
   {
     salesOrderRef: 'SO-2026-8853',
@@ -85,6 +165,11 @@ export const SHARED_SALES_ORDERS: SharedSalesOrderReference[] = [
     productCode: 'PRD-HM-H4',
     orderedQty: 30,
     promisedDate: '2026-12-09',
+    salesStatus: 'In Production',
+    verificationStatus: 'Verified',
+    verifiedBy: 'Rohan Deshmukh',
+    verifiedAt: '2026-12-05T11:10:00',
+    verificationRemarks: 'Verified with aluminum billet replenishment tracked via SCM.',
   },
   {
     salesOrderRef: 'SO-2026-8860',
@@ -92,6 +177,112 @@ export const SHARED_SALES_ORDERS: SharedSalesOrderReference[] = [
     productCode: 'PRD-CP-C1',
     orderedQty: 40,
     promisedDate: '2026-12-15',
+    salesStatus: 'In Production',
+    verificationStatus: 'Verified',
+    verifiedBy: 'Rohan Deshmukh',
+    verifiedAt: '2026-12-07T08:20:00',
+    verificationRemarks: 'CRCA enclosure BOM and finishing schedule verified.',
+  },
+  {
+    salesOrderRef: 'SO-2026-8867',
+    customerName: 'Bharat Power Transmission',
+    productCode: 'PRD-GS-D8',
+    orderedQty: 60,
+    promisedDate: '2026-12-18',
+    salesStatus: 'Confirmed',
+    verificationStatus: 'Verified',
+    verifiedBy: 'Rohan Deshmukh',
+    verifiedAt: '2026-12-09T09:15:00',
+    verificationRemarks: 'BOM-402 Rev D and EN24 alloy bar stock verified; ready for Production Order release.',
+  },
+  {
+    salesOrderRef: 'SO-2026-8874',
+    customerName: 'Titan Flow Controls Ltd.',
+    productCode: 'PRD-VH-A2',
+    orderedQty: 150,
+    promisedDate: '2026-12-20',
+    salesStatus: 'Confirmed',
+    verificationStatus: 'Pending Verification',
+  },
+  {
+    salesOrderRef: 'SO-2026-8879',
+    customerName: 'Shakti Industrial Drives',
+    productCode: 'PRD-GS-D8',
+    orderedQty: 120,
+    promisedDate: '2026-12-22',
+    salesStatus: 'Confirmed',
+    verificationStatus: 'Pending Verification',
+  },
+  {
+    salesOrderRef: 'SO-2026-8882',
+    customerName: 'Helios Switchgear Systems',
+    productCode: 'PRD-CP-C1',
+    orderedQty: 220,
+    promisedDate: '2026-12-19',
+    salesStatus: 'Confirmed',
+    verificationStatus: 'Clarification Requested',
+    verifiedBy: 'Meera Kulkarni',
+    verifiedAt: '2026-12-09T07:50:00',
+    verificationRemarks: 'SCM holds 140 CRCA sheets vs 220 required; confirm split delivery or lead-time extension with customer.',
+  },
+];
+
+export const INITIAL_SALES_ORDER_VERIFICATION_LOGS: SalesOrderVerificationLog[] = [
+  {
+    id: 'sov-log-1',
+    salesOrderRef: 'SO-2026-8867',
+    action: 'Received from Sales & CRM',
+    newStatus: 'Pending Verification',
+    actorName: 'Sales & CRM Sync',
+    remarks: 'Confirmed Sales Order pushed to Production feasibility queue.',
+    timestamp: '2026-12-08T13:30:00',
+  },
+  {
+    id: 'sov-log-2',
+    salesOrderRef: 'SO-2026-8867',
+    action: 'Verified',
+    previousStatus: 'Pending Verification',
+    newStatus: 'Verified',
+    actorName: 'Rohan Deshmukh',
+    remarks: 'BOM-402 Rev D and EN24 alloy bar stock verified; ready for Production Order release.',
+    timestamp: '2026-12-09T09:15:00',
+  },
+  {
+    id: 'sov-log-3',
+    salesOrderRef: 'SO-2026-8874',
+    action: 'Received from Sales & CRM',
+    newStatus: 'Pending Verification',
+    actorName: 'Sales & CRM Sync',
+    remarks: 'Confirmed Sales Order received from Sales & CRM for Production verification.',
+    timestamp: '2026-12-09T08:30:00',
+  },
+  {
+    id: 'sov-log-4',
+    salesOrderRef: 'SO-2026-8879',
+    action: 'Received from Sales & CRM',
+    newStatus: 'Pending Verification',
+    actorName: 'Sales & CRM Sync',
+    remarks: 'Confirmed Sales Order received from Sales & CRM for Production verification.',
+    timestamp: '2026-12-09T09:45:00',
+  },
+  {
+    id: 'sov-log-5',
+    salesOrderRef: 'SO-2026-8882',
+    action: 'Received from Sales & CRM',
+    newStatus: 'Pending Verification',
+    actorName: 'Sales & CRM Sync',
+    remarks: 'Confirmed Sales Order received from Sales & CRM for Production verification.',
+    timestamp: '2026-12-08T16:15:00',
+  },
+  {
+    id: 'sov-log-6',
+    salesOrderRef: 'SO-2026-8882',
+    action: 'Clarification Requested',
+    previousStatus: 'Pending Verification',
+    newStatus: 'Clarification Requested',
+    actorName: 'Meera Kulkarni',
+    remarks: 'SCM holds 140 CRCA sheets vs 220 required; confirm split delivery or lead-time extension with customer.',
+    timestamp: '2026-12-09T07:50:00',
   },
 ];
 

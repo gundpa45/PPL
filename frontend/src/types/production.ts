@@ -8,6 +8,12 @@ export type OrderStatus =
 export type OrderPriority = 'High' | 'Normal' | 'Low';
 export type OrderOrigin = 'Planning' | 'Manual';
 
+export type SalesOrderVerificationStatus =
+  | 'Pending Verification'
+  | 'Verified'
+  | 'Clarification Requested'
+  | 'Rejected';
+
 export type OperationStatus =
   | 'Not Started'
   | 'In Progress'
@@ -73,6 +79,65 @@ export interface SharedSalesOrderReference {
   productCode: string;
   orderedQty: number;
   promisedDate: string;
+  salesStatus?: string;
+  verificationStatus?: SalesOrderVerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  verificationRemarks?: string;
+}
+
+export interface SalesOrderBomFeasibilityLine {
+  materialCode: string;
+  materialName: string;
+  uom: string;
+  requiredQty: number;
+  availableInScm: number;
+  shortageQty: number;
+}
+
+export interface SalesOrderVerificationItem {
+  salesOrderRef: string;
+  customerName: string;
+  productCode: string;
+  productName: string;
+  uom: string;
+  approvedBomRef: string;
+  bomRevision: string;
+  specifications: string;
+  orderedQty: number;
+  promisedDate: string;
+  salesStatus: string;
+  sourceModule: string;
+  sentToProductionAt: string;
+  verificationStatus: SalesOrderVerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  verificationRemarks?: string;
+  hasActiveProduct: boolean;
+  hasActiveRouting: boolean;
+  materialFeasibility: MaterialReadinessState;
+  allocatedProductionQty: number;
+  linkedOrdersCount: number;
+}
+
+export interface SalesOrderVerificationLog {
+  id: string;
+  salesOrderRef: string;
+  action: string;
+  previousStatus?: string;
+  newStatus: string;
+  actorName: string;
+  remarks: string;
+  timestamp: string;
+}
+
+export interface SalesOrderVerificationSummary {
+  salesOrderRef: string;
+  salesStatus: string;
+  verificationStatus: SalesOrderVerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  verificationRemarks?: string;
 }
 
 export interface OrderMaterialItem {

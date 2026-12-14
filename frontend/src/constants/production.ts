@@ -49,4 +49,11 @@ export const SCM_RECEIPT_STATUS_OPTIONS = [
   'Received by SCM',
 ] as const;
 
+export const SALES_ORDER_VERIFICATION_STATUS_OPTIONS = [
+  'Pending Verification',
+  'Verified',
+  'Clarification Requested',
+  'Rejected',
+] as const;
+
 export const MASTER_STATUS_OPTIONS = ['Active', 'Inactive'] as const;

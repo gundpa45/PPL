@@ -29,6 +29,7 @@ erDiagram
   shared_products ||--o{ shared_sales_orders : ordered_in
   shared_products ||--o{ routing_masters : routed_by
   shared_products ||--o{ production_orders : produces
+  shared_sales_orders ||--o{ sales_order_verification_logs : audits
   shared_sales_orders ||--o{ production_orders : triggers
 
   routing_masters ||--o{ routing_steps : defines
@@ -58,6 +59,7 @@ erDiagram
 | `004_production_orders_and_execution.sql` | Document sequences (`seq_*`), `production_orders`, `order_materials`, `scm_material_requests`, `order_operations`, `production_output_logs`, `daily_production_targets` |
 | `005_quality_issues_handover_audit.sql` | `quality_inspections`, `production_issues`, `finished_goods_handovers`, `order_history_events` |
 | `006_views_and_integrity_triggers.sql` | `prevent_audit_log_mutation()`, `sync_order_material_readiness()`, `v_order_operational_summary`, `v_daily_output_trend` |
+| `007_sales_order_verification.sql` | `orders:verify_sales` RBAC permission, `shared_sales_orders` verification columns & constraints, immutable `sales_order_verification_logs` |
 
 ---
 
@@ -83,12 +85,16 @@ erDiagram
   - `Resolved` status requires non-empty `resolution_remarks` and `resolved_at`.
 - **`finished_goods_handovers`**:
   - `previously_handed_over_qty + current_handover_qty <= accepted_qty_snapshot`.
+- **`shared_sales_orders`**:
+  - `verification_status IN ('Pending Verification', 'Verified', 'Clarification Requested', 'Rejected')`
+  - Non-pending statuses require `verified_by` and `verified_at` (`shared_sales_orders_verification_meta_chk`).
+  - `Clarification Requested` and `Rejected` require non-empty `verification_remarks` (`shared_sales_orders_verification_remarks_chk`).
 - **Master Code Format**:
   - All master codes enforce `code ~ '^[A-Z0-9][A-Z0-9_-]{1,31}$'`.
 
 ### PostgreSQL Triggers & Views
 - **`set_updated_at()`**: Automatically updates `updated_at` on `UPDATE` across all mutable tables.
-- **`prevent_audit_log_mutation()`**: Blocks any `UPDATE` on `order_history_events` and `production_output_logs`, guaranteeing an append-only ledger.
+- **`prevent_audit_log_mutation()`**: Blocks any `UPDATE` on `order_history_events`, `production_output_logs`, and `sales_order_verification_logs`, guaranteeing an append-only ledger.
 - **`sync_order_material_readiness()`**: Automatically recomputes `production_orders.material_readiness` (`Ready` / `Partial` / `Shortage`) whenever `order_materials` changes.
 - **`v_order_operational_summary`**: Computes `remaining_qty`, `completion_pct`, `available_for_handover_qty`, `uninspected_qty`, `open_issues_count`, and `pending_rework_count`.
 - **`v_daily_output_trend`**: Joins `daily_production_targets` with aggregated `production_output_logs` by `recorded_date` for dashboard charts and daily output reports.

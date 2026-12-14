@@ -18,6 +18,10 @@ import {
   assertValidReworkTransition,
   deriveInspectionOutcome,
 } from "../../src/features/quality/quality.rules.js";
+import {
+  assertSalesOrderCanBeVerified,
+  computeSalesOrderMaterialFeasibility,
+} from "../../src/features/sales-orders/sales-orders.rules.js";
 import { serializeReportToCsv } from "../../src/features/reports/reports.repository.js";
 import { formatDocumentCode } from "../../src/utils/sequence.js";
 
@@ -108,6 +112,100 @@ describe("Quality, Issues & Handover Rules", () => {
   it("enforces handover balance bounds", () => {
     assert.equal(assertHandoverWithinAcceptedBalance(260, 180, 80), 80);
     assert.throws(() => assertHandoverWithinAcceptedBalance(260, 180, 81), UnprocessableEntityError);
+  });
+});
+
+describe("Sales Order Verification Rules", () => {
+  it("blocks verification on cancelled orders, inactive products, or missing rejection remarks", () => {
+    assert.doesNotThrow(() =>
+      assertSalesOrderCanBeVerified({
+        salesOrderRef: "SO-2026-8874",
+        salesStatus: "Confirmed",
+        productIsActive: true,
+        decision: "Verified",
+        remarks: "",
+      }),
+    );
+
+    assert.throws(
+      () =>
+        assertSalesOrderCanBeVerified({
+          salesOrderRef: "SO-2026-8874",
+          salesStatus: "Cancelled",
+          productIsActive: true,
+          decision: "Verified",
+          remarks: "Approved",
+        }),
+      UnprocessableEntityError,
+    );
+
+    assert.throws(
+      () =>
+        assertSalesOrderCanBeVerified({
+          salesOrderRef: "SO-2026-8874",
+          salesStatus: "Confirmed",
+          productIsActive: false,
+          decision: "Verified",
+          remarks: "Approved",
+        }),
+      UnprocessableEntityError,
+    );
+
+    assert.throws(
+      () =>
+        assertSalesOrderCanBeVerified({
+          salesOrderRef: "SO-2026-8874",
+          salesStatus: "Confirmed",
+          productIsActive: true,
+          decision: "Clarification Requested",
+          remarks: "   ",
+        }),
+      UnprocessableEntityError,
+    );
+  });
+
+  it("derives BOM material feasibility across Ready, Partial, and Shortage states", () => {
+    assert.equal(
+      computeSalesOrderMaterialFeasibility([
+        {
+          materialCode: "RM-DI-400",
+          materialName: "Ductile Iron Casting",
+          uom: "Pcs",
+          requiredQty: 150,
+          availableInScm: 440,
+          shortageQty: 0,
+        },
+      ]),
+      "Ready",
+    );
+
+    assert.equal(
+      computeSalesOrderMaterialFeasibility([
+        {
+          materialCode: "RM-CRCA-16",
+          materialName: "CRCA Sheet",
+          uom: "Sheets",
+          requiredQty: 220,
+          availableInScm: 140,
+          shortageQty: 80,
+        },
+      ]),
+      "Partial",
+    );
+
+    assert.equal(
+      computeSalesOrderMaterialFeasibility([
+        {
+          materialCode: "RM-CRCA-16",
+          materialName: "CRCA Sheet",
+          uom: "Sheets",
+          requiredQty: 220,
+          availableInScm: 0,
+          shortageQty: 220,
+        },
+      ]),
+      "Shortage",
+    );
   });
 });
 

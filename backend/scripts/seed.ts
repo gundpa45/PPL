@@ -155,22 +155,238 @@ async function seed(): Promise<void> {
       );
     }
 
-    // 3. Shared Sales Orders
-    const salesOrders = [
-      ["SO-2026-8820", "Apex Fluid Systems Pvt. Ltd.", "PRD-VH-A2", 300, offsetDate(-4), "Fulfilled"],
-      ["SO-2026-8841", "Apex Fluid Systems Pvt. Ltd.", "PRD-VH-A2", 400, offsetDate(2), "In Production"],
-      ["SO-2026-8849", "Meridian Heavy Engineering", "PRD-SB-M6", 600, offsetDate(-1), "In Production"],
-      ["SO-2026-8853", "Kaveri Hydraulics Corp.", "PRD-HM-H4", 250, offsetDate(0), "In Production"],
-      ["SO-2026-8860", "Voltaic Automation Solutions", "PRD-CP-C1", 180, offsetDate(6), "In Production"],
-      ["SO-2026-8867", "Bharat Power Transmission", "PRD-GS-D8", 300, offsetDate(5), "Confirmed"],
+    // 3. Shared Sales Orders (with Production verification workflow state)
+    const salesOrders: Array<unknown[]> = [
+      [
+        "SO-2026-8820",
+        "Apex Fluid Systems Pvt. Ltd.",
+        "PRD-VH-A2",
+        300,
+        offsetDate(-4),
+        "Fulfilled",
+        offsetIso(-10, 9, 0),
+        "Verified",
+        IDS.users.pm,
+        "Rohan Deshmukh",
+        offsetIso(-9, 10, 30),
+        "BOM-104 Rev B, routing RT-VH-A2, and SCM ductile casting stock verified.",
+      ],
+      [
+        "SO-2026-8841",
+        "Apex Fluid Systems Pvt. Ltd.",
+        "PRD-VH-A2",
+        400,
+        offsetDate(2),
+        "In Production",
+        offsetIso(-3, 11, 15),
+        "Verified",
+        IDS.users.pm,
+        "Rohan Deshmukh",
+        offsetIso(-2, 9, 45),
+        "Verified BOM, active routing, and priority machining slot.",
+      ],
+      [
+        "SO-2026-8849",
+        "Meridian Heavy Engineering",
+        "PRD-SB-M6",
+        600,
+        offsetDate(-1),
+        "In Production",
+        offsetIso(-4, 14, 0),
+        "Verified",
+        IDS.users.pm,
+        "Rohan Deshmukh",
+        offsetIso(-3, 15, 20),
+        "Verified SS 304 sheet allocation with partial SCM replenishment approved.",
+      ],
+      [
+        "SO-2026-8853",
+        "Kaveri Hydraulics Corp.",
+        "PRD-HM-H4",
+        250,
+        offsetDate(0),
+        "In Production",
+        offsetIso(-4, 10, 0),
+        "Verified",
+        IDS.users.pm,
+        "Rohan Deshmukh",
+        offsetIso(-3, 12, 10),
+        "Verified aluminum billet availability and CNC capacity.",
+      ],
+      [
+        "SO-2026-8860",
+        "Voltaic Automation Solutions",
+        "PRD-CP-C1",
+        180,
+        offsetDate(6),
+        "In Production",
+        offsetIso(-2, 16, 0),
+        "Verified",
+        IDS.users.pm,
+        "Rohan Deshmukh",
+        offsetIso(-1, 11, 0),
+        "Verified with CRCA sheet replenishment request noted for SCM.",
+      ],
+      [
+        "SO-2026-8867",
+        "Bharat Power Transmission",
+        "PRD-GS-D8",
+        300,
+        offsetDate(5),
+        "Confirmed",
+        offsetIso(-1, 13, 30),
+        "Verified",
+        IDS.users.pm,
+        "Rohan Deshmukh",
+        offsetIso(-1, 15, 0),
+        "Engineering BOM-402 Rev D and EN24 alloy bar stock verified; ready for Production Order release.",
+      ],
+      [
+        "SO-2026-8874",
+        "Titan Flow Controls Ltd.",
+        "PRD-VH-A2",
+        150,
+        offsetDate(8),
+        "Confirmed",
+        offsetIso(0, 8, 30),
+        "Pending Verification",
+        null,
+        null,
+        null,
+        null,
+      ],
+      [
+        "SO-2026-8879",
+        "Shakti Industrial Drives",
+        "PRD-GS-D8",
+        120,
+        offsetDate(10),
+        "Confirmed",
+        offsetIso(0, 9, 45),
+        "Pending Verification",
+        null,
+        null,
+        null,
+        null,
+      ],
+      [
+        "SO-2026-8882",
+        "Helios Switchgear Systems",
+        "PRD-CP-C1",
+        220,
+        offsetDate(7),
+        "Confirmed",
+        offsetIso(-1, 16, 15),
+        "Clarification Requested",
+        IDS.users.ps,
+        "Meera Kulkarni",
+        offsetIso(0, 7, 50),
+        "SCM holds 140 CRCA sheets vs 220 required; confirm split delivery or lead-time extension with customer.",
+      ],
     ];
 
     for (const so of salesOrders) {
       await client.query(
-        `INSERT INTO shared_sales_orders (sales_order_ref, customer_name, product_code, ordered_qty, promised_date, status)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (sales_order_ref) DO NOTHING`,
+        `INSERT INTO shared_sales_orders (
+          sales_order_ref, customer_name, product_code, ordered_qty, promised_date, status,
+          sent_to_production_at, verification_status, verified_by_id, verified_by, verified_at, verification_remarks
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (sales_order_ref) DO NOTHING`,
         so,
+      );
+    }
+
+    // Backfill seeded Confirmed SO-2026-8867 if it existed from prior seed without verification metadata
+    await client.query(
+      `UPDATE shared_sales_orders
+       SET
+         verification_status = 'Verified',
+         verified_by_id = $1,
+         verified_by = 'Rohan Deshmukh',
+         verified_at = COALESCE(verified_at, NOW()),
+         verification_remarks = COALESCE(
+           verification_remarks,
+           'Engineering BOM-402 Rev D and EN24 alloy bar stock verified; ready for Production Order release.'
+         )
+       WHERE sales_order_ref = 'SO-2026-8867'
+         AND verified_by IS NULL`,
+      [IDS.users.pm],
+    );
+
+    const salesOrderLogs: Array<unknown[]> = [
+      [
+        "SO-2026-8867",
+        "Received from Sales & CRM",
+        null,
+        "Pending Verification",
+        null,
+        "Sales & CRM Sync",
+        "Confirmed Sales Order pushed to Production feasibility queue.",
+        offsetIso(-1, 13, 30),
+      ],
+      [
+        "SO-2026-8867",
+        "Verified",
+        "Pending Verification",
+        "Verified",
+        IDS.users.pm,
+        "Rohan Deshmukh",
+        "Engineering BOM-402 Rev D and EN24 alloy bar stock verified; ready for Production Order release.",
+        offsetIso(-1, 15, 0),
+      ],
+      [
+        "SO-2026-8874",
+        "Received from Sales & CRM",
+        null,
+        "Pending Verification",
+        null,
+        "Sales & CRM Sync",
+        "Confirmed Sales Order received from Sales & CRM for Production verification.",
+        offsetIso(0, 8, 30),
+      ],
+      [
+        "SO-2026-8879",
+        "Received from Sales & CRM",
+        null,
+        "Pending Verification",
+        null,
+        "Sales & CRM Sync",
+        "Confirmed Sales Order received from Sales & CRM for Production verification.",
+        offsetIso(0, 9, 45),
+      ],
+      [
+        "SO-2026-8882",
+        "Received from Sales & CRM",
+        null,
+        "Pending Verification",
+        null,
+        "Sales & CRM Sync",
+        "Confirmed Sales Order received from Sales & CRM for Production verification.",
+        offsetIso(-1, 16, 15),
+      ],
+      [
+        "SO-2026-8882",
+        "Clarification Requested",
+        "Pending Verification",
+        "Clarification Requested",
+        IDS.users.ps,
+        "Meera Kulkarni",
+        "SCM holds 140 CRCA sheets vs 220 required; confirm split delivery or lead-time extension with customer.",
+        offsetIso(0, 7, 50),
+      ],
+    ];
+
+    for (const log of salesOrderLogs) {
+      await client.query(
+        `INSERT INTO sales_order_verification_logs (
+          sales_order_ref, action, previous_status, new_status, actor_id, actor_name, remarks, created_at
+        )
+        SELECT $1, $2, $3, $4, $5, $6, $7, $8
+        WHERE NOT EXISTS (
+          SELECT 1 FROM sales_order_verification_logs existing
+          WHERE existing.sales_order_ref = $1 AND existing.action = $2
+        )`,
+        log,
       );
     }
 

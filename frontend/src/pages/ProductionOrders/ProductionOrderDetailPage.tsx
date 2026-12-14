@@ -54,6 +54,7 @@ import type {
   ProductionIssue,
   ProductionOrder,
   QualityInspection,
+  SalesOrderVerificationSummary,
 } from '@/types';
 import {
   computeOrderQuantitySnapshot,
@@ -88,6 +89,8 @@ export function ProductionOrderDetailPage() {
   const [issues, setIssues] = useState<ProductionIssue[]>([]);
   const [handovers, setHandovers] = useState<FinishedGoodsHandover[]>([]);
   const [history, setHistory] = useState<OrderHistoryEvent[]>([]);
+  const [salesOrderVerification, setSalesOrderVerification] =
+    useState<SalesOrderVerificationSummary | null>(null);
 
   // Material request modal
   const [requestTarget, setRequestTarget] = useState<OrderMaterialItem | null>(
@@ -124,8 +127,10 @@ export function ProductionOrderDetailPage() {
         setIssues(result.issues);
         setHandovers(result.handovers);
         setHistory(result.history);
+        setSalesOrderVerification(result.salesOrderVerification ?? null);
       } else {
         setOrder(null);
+        setSalesOrderVerification(null);
       }
     } catch (err) {
       setLoadError(
@@ -579,11 +584,32 @@ export function ProductionOrderDetailPage() {
             </div>
           </dl>
 
-          <div className="mt-4 rounded-lg border border-border-subtle bg-surface-muted p-3.5 text-xs">
-            <p className="font-semibold text-primary-navy">
-              Approved Material List: {order.approvedBomRef} ({order.bomRevision})
-            </p>
-            <p className="mt-1 text-text-secondary">{order.specifications}</p>
+          <div className="mt-4 rounded-lg border border-border-subtle bg-surface-muted p-3.5 text-xs space-y-2">
+            <div>
+              <p className="font-semibold text-primary-navy">
+                Approved Material List: {order.approvedBomRef} ({order.bomRevision})
+              </p>
+              <p className="mt-1 text-text-secondary">{order.specifications}</p>
+            </div>
+            {salesOrderVerification && (
+              <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <span className="font-semibold text-primary-navy">
+                    Sales Order Verification ({salesOrderVerification.salesOrderRef}):
+                  </span>{' '}
+                  <span className="text-text-secondary">
+                    {salesOrderVerification.verificationRemarks ||
+                      `Sales status: ${salesOrderVerification.salesStatus}`}
+                    {salesOrderVerification.verifiedBy
+                      ? ` · Verified by ${salesOrderVerification.verifiedBy}`
+                      : ''}
+                  </span>
+                </div>
+                <StatusBadge
+                  status={salesOrderVerification.verificationStatus}
+                />
+              </div>
+            )}
           </div>
 
           {/* Progressive disclosure for optional advanced details */}

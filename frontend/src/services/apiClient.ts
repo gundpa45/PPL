@@ -85,3 +85,13 @@ apiClient.interceptors.response.use(
 export function isApiConfigured(): boolean {
   return Boolean(API_BASE_URL);
 }
+
+export function isCrossSiteApi(): boolean {
+  if (!API_BASE_URL || typeof window === 'undefined') return false;
+  try {
+    const apiHost = new URL(API_BASE_URL).hostname;
+    return apiHost !== window.location.hostname;
+  } catch {
+    return false;
+  }
+}

@@ -4,6 +4,7 @@ import type {
   DefectReasonMaster,
   DowntimeReasonMaster,
   FinishedGoodsHandover,
+  InspectionStatus,
   IssueImpact,
   IssueStatus,
   MasterStatus,
@@ -22,6 +23,13 @@ import type {
   ReworkStatus,
   RoutingMaster,
   RoutingStep,
+  SalesOrderBomFeasibilityLine,
+  SalesOrderVerificationItem,
+  SalesOrderVerificationLog,
+  SalesOrderVerificationStatus,
+  SalesOrderVerificationSummary,
+  SharedProductReference,
+  SharedSalesOrderReference,
   WorkCentreMaster,
 } from '@/types';
 import {
@@ -43,22 +51,23 @@ import {
   INITIAL_QUALITY_INSPECTIONS,
   INITIAL_QUALITY_PARAMETERS,
   INITIAL_ROUTING_MASTERS,
+  INITIAL_SALES_ORDER_VERIFICATION_LOGS,
   INITIAL_WORK_CENTRE_MASTERS,
+  SHARED_BOM_MATERIALS,
   SHARED_ERP_PRODUCTS,
   SHARED_SALES_ORDERS,
 } from './mockDataStore';
 
-/**
- * NOTE ON BACKEND INTEGRATION:
- * No NestJS Production endpoints are live in this repository yet.
- * `apiClient` & `isApiConfigured` remain wired for future cutover once endpoint
- * contracts are published. Until then, `USE_MOCK_STORE = true` routes all calls
- * to the separated session mock service below.
- */
-const USE_MOCK_STORE = true;
+const USE_MOCK_STORE = !isApiConfigured();
 const REFERENCE_TODAY = '2026-12-09';
+const REPAIR_COMPLETED_PREFIX = '[Repair Completed] ';
 
-// In-memory session state (survives page navigation within the SPA session)
+// In-memory session state (fallback when VITE_API_BASE_URL is not configured)
+let salesOrdersState: SharedSalesOrderReference[] =
+  structuredClone(SHARED_SALES_ORDERS);
+let salesOrderLogsState: SalesOrderVerificationLog[] = structuredClone(
+  INITIAL_SALES_ORDER_VERIFICATION_LOGS,
+);
 let ordersState: ProductionOrder[] = structuredClone(INITIAL_ORDERS);
 let materialsState: Record<string, OrderMaterialItem[]> = structuredClone(
   INITIAL_ORDER_MATERIALS,
@@ -90,9 +99,7 @@ let downtimeReasonsState: DowntimeReasonMaster[] = structuredClone(
   INITIAL_DOWNTIME_REASONS,
 );
 
-function simulateDelay(ms = 120): Promise<void> {
-  void apiClient;
-  void isApiConfigured;
+function simulateDelay(ms = 110): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
@@ -102,6 +109,117 @@ function nextSequenceCode(prefix: string, count: number, pad = 4): string {
 
 function nowTimestamp(): string {
   return new Date().toISOString();
+}
+
+function normalizeApiInspection(q: QualityInspection): QualityInspection {
+  const isMarkerRepairCompleted =
+    q.reworkStatus === 'In Rework' &&
+    typeof q.reworkRemarks === 'string' &&
+    q.reworkRemarks.startsWith(REPAIR_COMPLETED_PREFIX);
+
+  return {
+    ...q,
+    reworkStatus: isMarkerRepairCompleted ? 'Repair Completed' : q.reworkStatus,
+    reworkRemarks: isMarkerRepairCompleted
+      ? q.reworkRemarks?.slice(REPAIR_COMPLETED_PREFIX.length)
+      : q.reworkRemarks,
+    originalRejectedQty: q.originalRejectedQty ?? q.rejectedQty,
+    repairedQty:
+      q.repairedQty ??
+      (isMarkerRepairCompleted || q.reworkStatus === 'Reinspected - Accepted'
+        ? q.reworkQty
+        : 0),
+    reworkHistory: q.reworkHistory ?? [],
+  };
+}
+
+function buildPendingTasksAndHomeSummary(snapshot: {
+  activeOrders: ProductionOrder[];
+  attentionOrders: ProductionOrder[];
+  upcomingDueOrders: ProductionOrder[];
+  qualityAlerts: QualityInspection[];
+  kpis: DashboardSnapshot['kpis'];
+  alerts: DashboardSnapshot['alerts'];
+}): {
+  homeSummary: DashboardSnapshot['homeSummary'];
+  pendingTasks: PendingHomeTask[];
+} {
+  const allVisibleOrders = Array.from(
+    new Map(
+      [
+        ...snapshot.activeOrders,
+        ...snapshot.attentionOrders,
+        ...snapshot.upcomingDueOrders,
+      ].map((o) => [o.id, o]),
+    ).values(),
+  );
+
+  const productsReadyForStore = allVisibleOrders.reduce(
+    (sum, o) => sum + Math.max(0, o.acceptedQty - o.handedOverQty),
+    0,
+  );
+
+  const pendingTasks: PendingHomeTask[] = [];
+
+  const soAlert = snapshot.alerts.find((a) => a.id === 'alt-so-verification');
+  if (soAlert) {
+    pendingTasks.push({
+      id: 'task-so-verify',
+      title: soAlert.title,
+      subtitle: soAlert.description,
+      actionLabel: 'Verify Sales Orders',
+      targetPath: '/orders?tab=verification',
+      category: 'attention',
+    });
+  }
+
+  snapshot.activeOrders.slice(0, 2).forEach((o) => {
+    const rem = Math.max(0, o.targetQty - o.producedQty);
+    pendingTasks.push({
+      id: `task-prod-${o.id}`,
+      title: `Update production for Order ${o.orderNumber}`,
+      subtitle: `${o.productName} — ${rem} ${o.uom} still to complete`,
+      actionLabel: 'Update Production',
+      targetPath: `/execution?orderId=${o.id}`,
+      category: o.status === 'Delayed' ? 'attention' : 'production',
+    });
+  });
+
+  snapshot.qualityAlerts.slice(0, 2).forEach((q) => {
+    const isReadyCheck = q.reworkStatus === 'Repair Completed';
+    pendingTasks.push({
+      id: `task-rep-${q.id}`,
+      title: isReadyCheck
+        ? `Check repaired products again for Order ${q.orderNumber}`
+        : `Review rework for Order ${q.orderNumber}`,
+      subtitle: `${q.reworkQty} units (${q.defectCategory})`,
+      actionLabel: isReadyCheck ? 'Check Again' : 'Quality Check',
+      targetPath: `/quality?tab=${isReadyCheck ? 'check-again' : 'repair'}`,
+      category: 'repair',
+    });
+  });
+
+  if (productsReadyForStore > 0) {
+    pendingTasks.push({
+      id: 'task-store-ready',
+      title: `Send ${productsReadyForStore} accepted products to Store`,
+      subtitle: 'Good products passed Quality Check and ready for Store handover',
+      actionLabel: 'Send to Store',
+      targetPath: '/handover',
+      category: 'store',
+    });
+  }
+
+  return {
+    homeSummary: {
+      ongoingOrders: Math.max(snapshot.kpis.totalActiveOrders, allVisibleOrders.filter((o) => o.status !== 'Completed').length),
+      ordersRequiringAttention: snapshot.attentionOrders.length,
+      pendingQualityChecks:
+        snapshot.kpis.pendingQualityInspections + snapshot.qualityAlerts.length,
+      productsReadyForStore,
+    },
+    pendingTasks,
+  };
 }
 
 function recalculateOrderAggregates(orderId: string): void {
@@ -127,7 +245,8 @@ function recalculateOrderAggregates(orderId: string): void {
     orderHandovers.reduce((sum, h) => sum + h.currentHandoverQty, 0),
   );
 
-  const allCompleted = ops.length > 0 && ops.every((op) => op.status === 'Completed');
+  const allCompleted =
+    ops.length > 0 && ops.every((op) => op.status === 'Completed');
   const anyPaused = ops.some((op) => op.status === 'Paused');
   const anyInProgress = ops.some((op) => op.status === 'In Progress');
 
@@ -144,22 +263,334 @@ function recalculateOrderAggregates(orderId: string): void {
   }
 }
 
-// Normalize initial mock aggregates through the single calculation formula
 ordersState.forEach((o) => recalculateOrderAggregates(o.id));
 
-export async function getSharedReferences() {
-  await simulateDelay(50);
+function computeMockBomLines(
+  productCode: string,
+  orderedQty: number,
+): SalesOrderBomFeasibilityLine[] {
+  const bom = SHARED_BOM_MATERIALS.filter((m) => m.productCode === productCode);
+  return bom.map((b) => {
+    const requiredQty = Math.max(1, Math.ceil(orderedQty * b.qtyPerUnit));
+    const shortageQty = Math.max(0, requiredQty - b.availableInScm);
+    return {
+      materialCode: b.materialCode,
+      materialName: b.materialName,
+      uom: b.uom,
+      requiredQty,
+      availableInScm: b.availableInScm,
+      shortageQty,
+    };
+  });
+}
+
+function buildMockSalesOrderItem(
+  so: SharedSalesOrderReference,
+): SalesOrderVerificationItem {
+  const product = SHARED_ERP_PRODUCTS.find(
+    (p) => p.productCode === so.productCode,
+  );
+  const bomLines = computeMockBomLines(so.productCode, so.orderedQty);
+  const hasFullShortage = bomLines.some(
+    (l) => l.shortageQty > 0 && l.availableInScm === 0,
+  );
+  const hasAnyShortage = bomLines.some((l) => l.shortageQty > 0);
+  const materialFeasibility = hasFullShortage
+    ? 'Shortage'
+    : hasAnyShortage
+      ? 'Partial'
+      : 'Ready';
+
+  const linkedOrders = ordersState.filter(
+    (o) => o.salesOrderRef === so.salesOrderRef,
+  );
+
   return {
-    products: SHARED_ERP_PRODUCTS,
-    salesOrders: SHARED_SALES_ORDERS,
+    salesOrderRef: so.salesOrderRef,
+    customerName: so.customerName,
+    productCode: so.productCode,
+    productName: product?.productName ?? so.productCode,
+    uom: product?.uom ?? 'Units',
+    approvedBomRef: product?.approvedBomRef ?? 'BOM-STD',
+    bomRevision: product?.bomRevision ?? 'Rev A',
+    specifications: product?.specifications ?? '',
+    orderedQty: so.orderedQty,
+    promisedDate: so.promisedDate,
+    salesStatus: so.salesStatus ?? 'Confirmed',
+    sourceModule: 'Sales & CRM',
+    sentToProductionAt: so.verifiedAt ?? nowTimestamp(),
+    verificationStatus: so.verificationStatus ?? 'Pending Verification',
+    verifiedBy: so.verifiedBy,
+    verifiedAt: so.verifiedAt,
+    verificationRemarks: so.verificationRemarks,
+    hasActiveProduct: Boolean(product),
+    hasActiveRouting: routingMastersState.some(
+      (r) => r.productCode === so.productCode && r.status === 'Active',
+    ),
+    materialFeasibility,
+    allocatedProductionQty: linkedOrders.reduce((s, o) => s + o.targetQty, 0),
+    linkedOrdersCount: linkedOrders.length,
   };
 }
 
-export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
-  await simulateDelay(120);
-  if (!USE_MOCK_STORE && isApiConfigured()) {
-    // Placeholder for future NestJS dashboard endpoint
+/* =========================== SHARED REFERENCES =========================== */
+
+export async function getSharedReferences(): Promise<{
+  products: SharedProductReference[];
+  salesOrders: SharedSalesOrderReference[];
+}> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        products: SharedProductReference[];
+        salesOrders: SharedSalesOrderReference[];
+      };
+    }>('/references');
+    return res.data.data;
   }
+
+  await simulateDelay(50);
+  return {
+    products: [...SHARED_ERP_PRODUCTS],
+    salesOrders: [...salesOrdersState],
+  };
+}
+
+/* ==================== SALES ORDER VERIFICATION (CRM -> PROD) =================== */
+
+export async function fetchSalesOrdersForVerification(filters?: {
+  search?: string;
+  verificationStatus?: string;
+}): Promise<SalesOrderVerificationItem[]> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{ data: SalesOrderVerificationItem[] }>(
+      '/sales-orders',
+      {
+        params: {
+          ...(filters?.search?.trim() ? { search: filters.search.trim() } : {}),
+          ...(filters?.verificationStatus && filters.verificationStatus !== 'ALL'
+            ? { verificationStatus: filters.verificationStatus }
+            : {}),
+        },
+      },
+    );
+    return res.data.data;
+  }
+
+  await simulateDelay(90);
+  const search = (filters?.search ?? '').trim().toLowerCase();
+  return salesOrdersState
+    .map(buildMockSalesOrderItem)
+    .filter((item) => {
+      if (
+        filters?.verificationStatus &&
+        filters.verificationStatus !== 'ALL' &&
+        item.verificationStatus !== filters.verificationStatus
+      ) {
+        return false;
+      }
+      if (!search) return true;
+      return (
+        item.salesOrderRef.toLowerCase().includes(search) ||
+        item.customerName.toLowerCase().includes(search) ||
+        item.productCode.toLowerCase().includes(search) ||
+        item.productName.toLowerCase().includes(search)
+      );
+    });
+}
+
+export async function fetchSalesOrderVerificationDetails(
+  salesOrderRef: string,
+): Promise<{
+  salesOrder: SalesOrderVerificationItem;
+  bomLines: SalesOrderBomFeasibilityLine[];
+  linkedOrders: ProductionOrder[];
+  history: SalesOrderVerificationLog[];
+}> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        salesOrder: SalesOrderVerificationItem;
+        bomLines: SalesOrderBomFeasibilityLine[];
+        linkedOrders: ProductionOrder[];
+        history: SalesOrderVerificationLog[];
+      };
+    }>(`/sales-orders/${encodeURIComponent(salesOrderRef)}`);
+    return res.data.data;
+  }
+
+  await simulateDelay(80);
+  const so = salesOrdersState.find((s) => s.salesOrderRef === salesOrderRef);
+  if (!so) {
+    throw new Error(`Sales Order '${salesOrderRef}' was not found.`);
+  }
+  return {
+    salesOrder: buildMockSalesOrderItem(so),
+    bomLines: computeMockBomLines(so.productCode, so.orderedQty),
+    linkedOrders: ordersState.filter((o) => o.salesOrderRef === salesOrderRef),
+    history: salesOrderLogsState.filter(
+      (l) => l.salesOrderRef === salesOrderRef,
+    ),
+  };
+}
+
+export async function verifySalesOrderDecision(params: {
+  salesOrderRef: string;
+  decision: Exclude<SalesOrderVerificationStatus, 'Pending Verification'>;
+  remarks: string;
+  verifiedBy?: string;
+}): Promise<SalesOrderVerificationItem> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: SalesOrderVerificationItem }>(
+      `/sales-orders/${encodeURIComponent(params.salesOrderRef)}/verify`,
+      {
+        decision: params.decision,
+        remarks: params.remarks,
+      },
+    );
+    return res.data.data;
+  }
+
+  await simulateDelay(130);
+  const so = salesOrdersState.find(
+    (s) => s.salesOrderRef === params.salesOrderRef,
+  );
+  if (!so) {
+    throw new Error(`Sales Order '${params.salesOrderRef}' was not found.`);
+  }
+  if (
+    (params.decision === 'Clarification Requested' ||
+      params.decision === 'Rejected') &&
+    !params.remarks.trim()
+  ) {
+    throw new Error(
+      `Verification remarks are required when marking as '${params.decision}'.`,
+    );
+  }
+
+  const prev = so.verificationStatus ?? 'Pending Verification';
+  const ts = nowTimestamp();
+  const actorName = params.verifiedBy || 'Rohan Deshmukh';
+
+  so.verificationStatus = params.decision;
+  so.verifiedBy = actorName;
+  so.verifiedAt = ts;
+  so.verificationRemarks =
+    params.remarks.trim() ||
+    (params.decision === 'Verified'
+      ? 'BOM, routing, and schedule verified by Production.'
+      : '');
+
+  salesOrderLogsState = [
+    {
+      id: `sov-log-${Date.now()}`,
+      salesOrderRef: so.salesOrderRef,
+      action: params.decision,
+      previousStatus: prev,
+      newStatus: params.decision,
+      actorName,
+      remarks: so.verificationRemarks || `Status updated to ${params.decision}.`,
+      timestamp: ts,
+    },
+    ...salesOrderLogsState,
+  ];
+
+  return buildMockSalesOrderItem(so);
+}
+
+export async function submitInboundSalesOrder(payload: {
+  salesOrderRef: string;
+  customerName: string;
+  productCode: string;
+  orderedQty: number;
+  promisedDate: string;
+  remarks?: string;
+}): Promise<SalesOrderVerificationItem> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: SalesOrderVerificationItem }>(
+      '/sales-orders/inbound',
+      payload,
+    );
+    return res.data.data;
+  }
+
+  await simulateDelay(140);
+  const ref = payload.salesOrderRef.trim().toUpperCase();
+  const productCode = payload.productCode.trim().toUpperCase();
+  const existing = salesOrdersState.find((s) => s.salesOrderRef === ref);
+  if (existing) {
+    existing.customerName = payload.customerName.trim();
+    existing.productCode = productCode;
+    existing.orderedQty = payload.orderedQty;
+    existing.promisedDate = payload.promisedDate;
+    existing.salesStatus = 'Confirmed';
+    existing.verificationStatus = 'Pending Verification';
+  } else {
+    salesOrdersState = [
+      {
+        salesOrderRef: ref,
+        customerName: payload.customerName.trim(),
+        productCode,
+        orderedQty: payload.orderedQty,
+        promisedDate: payload.promisedDate,
+        salesStatus: 'Confirmed',
+        verificationStatus: 'Pending Verification',
+      },
+      ...salesOrdersState,
+    ];
+  }
+
+  salesOrderLogsState = [
+    {
+      id: `sov-log-${Date.now()}`,
+      salesOrderRef: ref,
+      action: existing
+        ? 'Re-submitted for Verification'
+        : 'Received from Sales & CRM',
+      newStatus: 'Pending Verification',
+      actorName: 'Sales & CRM Sync',
+      remarks:
+        payload.remarks?.trim() ||
+        'Confirmed Sales Order received from Sales & CRM for Production verification.',
+      timestamp: nowTimestamp(),
+    },
+    ...salesOrderLogsState,
+  ];
+
+  const saved = salesOrdersState.find((s) => s.salesOrderRef === ref)!;
+  return buildMockSalesOrderItem(saved);
+}
+
+/* =============================== DASHBOARD =============================== */
+
+export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{ data: DashboardSnapshot }>(
+      '/dashboard/snapshot',
+    );
+    const data = res.data.data;
+    const normalizedAlerts = (data.qualityAlerts ?? []).map(
+      normalizeApiInspection,
+    );
+    const adapted = buildPendingTasksAndHomeSummary({
+      activeOrders: data.activeOrders ?? [],
+      attentionOrders: data.attentionOrders ?? [],
+      upcomingDueOrders: data.upcomingDueOrders ?? [],
+      qualityAlerts: normalizedAlerts,
+      kpis: data.kpis,
+      alerts: data.alerts ?? [],
+    });
+
+    return {
+      ...data,
+      isMockMode: false,
+      qualityAlerts: normalizedAlerts,
+      homeSummary: data.homeSummary ?? adapted.homeSummary,
+      pendingTasks: data.pendingTasks ?? adapted.pendingTasks,
+    };
+  }
+
+  await simulateDelay(120);
 
   const activeOrders = ordersState.filter(
     (o) => o.status === 'Active' || o.status === 'Paused' || o.status === 'Delayed',
@@ -211,77 +642,46 @@ export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
       q.reworkStatus === 'Repair Completed',
   );
 
-  const productsReadyForStore = ordersState.reduce(
-    (sum, o) => sum + Math.max(0, o.acceptedQty - o.handedOverQty),
-    0,
-  );
+  const pendingSalesOrdersCount = salesOrdersState.filter(
+    (so) =>
+      (so.verificationStatus === 'Pending Verification' ||
+        so.verificationStatus === 'Clarification Requested') &&
+      so.salesStatus !== 'Cancelled',
+  ).length;
 
-  // Build plain-language pending tasks for "What do I need to do today?"
-  const pendingTasks: PendingHomeTask[] = [];
+  const alerts =
+    pendingSalesOrdersCount > 0
+      ? [
+          {
+            id: 'alt-so-verification',
+            title: 'Sales Orders Awaiting Production Verification',
+            description: `${pendingSalesOrdersCount} confirmed Sales Order(s) from Sales & CRM require feasibility check before Production release.`,
+            sourceModule: 'Sales & CRM' as const,
+            severity: 'warning' as const,
+            timestamp: 'Pending Review',
+            targetPath: '/orders?tab=verification',
+          },
+          ...INITIAL_ALERTS,
+        ]
+      : INITIAL_ALERTS;
 
-  ordersState
-    .filter((o) => o.status === 'Active' || o.status === 'Delayed' || o.status === 'Paused')
-    .slice(0, 2)
-    .forEach((o) => {
-      const rem = Math.max(0, o.targetQty - o.producedQty);
-      pendingTasks.push({
-        id: `task-prod-${o.id}`,
-        title: `Update production for Order ${o.orderNumber}`,
-        subtitle: `${o.productName} — ${rem} ${o.uom} still to complete`,
-        actionLabel: 'Update Production',
-        targetPath: `/execution?orderId=${o.id}`,
-        category: o.status === 'Delayed' ? 'attention' : 'production',
-      });
-    });
-
-  pendingInspections.slice(0, 2).forEach((o) => {
-    const waitingQty = Math.max(0, o.producedQty - (o.acceptedQty + o.rejectedQty));
-    if (waitingQty > 0) {
-      pendingTasks.push({
-        id: `task-qc-${o.id}`,
-        title: `Inspect ${waitingQty} units for Order ${o.orderNumber}`,
-        subtitle: `${o.productName} waiting for Quality Check`,
-        actionLabel: 'Quality Check',
-        targetPath: `/quality?orderId=${o.id}`,
-        category: 'quality',
-      });
-    }
+  const derived = buildPendingTasksAndHomeSummary({
+    activeOrders,
+    attentionOrders,
+    upcomingDueOrders,
+    qualityAlerts,
+    kpis: {
+      totalActiveOrders: activeOrders.length,
+      ordersDueToday: ordersDueToday.length,
+      overdueOrders: overdueOrders.length,
+      completedOrders: completedOrders.length,
+      todaysProductionOutput:
+        INITIAL_OUTPUT_TREND[INITIAL_OUTPUT_TREND.length - 1]?.actualUnits ?? 0,
+      pendingQualityInspections: pendingInspections.length,
+      openProductionIssues: openIssues.length,
+    },
+    alerts,
   });
-
-  inspectionsState
-    .filter(
-      (q) =>
-        q.reworkStatus === 'Pending Rework' ||
-        q.reworkStatus === 'In Rework' ||
-        q.reworkStatus === 'Repair Completed',
-    )
-    .slice(0, 2)
-    .forEach((q) => {
-      const isReadyCheck = q.reworkStatus === 'Repair Completed';
-      pendingTasks.push({
-        id: `task-rep-${q.id}`,
-        title: isReadyCheck
-          ? `Check repaired products again for Order ${q.orderNumber}`
-          : `Complete repair for Order ${q.orderNumber}`,
-        subtitle: `${q.reworkQty} defective units (${q.defectCategory})`,
-        actionLabel: isReadyCheck ? 'Check Again' : 'Repair Products',
-        targetPath: `/quality?tab=${isReadyCheck ? 'check-again' : 'repair'}`,
-        category: 'repair',
-      });
-    });
-
-  if (productsReadyForStore > 0) {
-    pendingTasks.push({
-      id: 'task-store-ready',
-      title: `Send ${productsReadyForStore} accepted products to Store`,
-      subtitle: 'Good products passed Quality Check and ready for Store handover',
-      actionLabel: 'Send to Store',
-      targetPath: '/handover',
-      category: 'store',
-    });
-  }
-
-  const todaysOutput = INITIAL_OUTPUT_TREND[INITIAL_OUTPUT_TREND.length - 1]?.actualUnits ?? 0;
 
   return {
     isMockMode: USE_MOCK_STORE,
@@ -291,17 +691,13 @@ export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
       ordersDueToday: ordersDueToday.length,
       overdueOrders: overdueOrders.length,
       completedOrders: completedOrders.length,
-      todaysProductionOutput: todaysOutput,
+      todaysProductionOutput:
+        INITIAL_OUTPUT_TREND[INITIAL_OUTPUT_TREND.length - 1]?.actualUnits ?? 0,
       pendingQualityInspections: pendingInspections.length,
       openProductionIssues: openIssues.length,
     },
-    homeSummary: {
-      ongoingOrders: activeOrders.length + ordersState.filter((o) => o.status === 'Pending').length,
-      ordersRequiringAttention: attentionOrders.length,
-      pendingQualityChecks: pendingInspections.length + qualityAlerts.length,
-      productsReadyForStore,
-    },
-    pendingTasks,
+    homeSummary: derived.homeSummary,
+    pendingTasks: derived.pendingTasks,
     statusBreakdown,
     outputTrend: INITIAL_OUTPUT_TREND,
     activeOrders,
@@ -310,13 +706,20 @@ export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
     recentActivities: [...historyState].slice(0, 6),
     qualityAlerts,
     openIssues,
-    alerts: INITIAL_ALERTS,
+    alerts,
   };
 }
 
 /* =========================== PRODUCTION ORDERS =========================== */
 
 export async function fetchProductionOrders(): Promise<ProductionOrder[]> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{ data: ProductionOrder[] }>('/orders', {
+      params: { page: 1, pageSize: 100 },
+    });
+    return res.data.data;
+  }
+
   await simulateDelay(100);
   return [...ordersState];
 }
@@ -329,10 +732,44 @@ export async function fetchProductionOrderDetails(orderId: string): Promise<{
   issues: ProductionIssue[];
   handovers: FinishedGoodsHandover[];
   history: OrderHistoryEvent[];
+  salesOrderVerification?: SalesOrderVerificationSummary;
 } | null> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        order: ProductionOrder;
+        materials: OrderMaterialItem[];
+        operations: OrderOperation[];
+        inspections: QualityInspection[];
+        issues: ProductionIssue[];
+        handovers: FinishedGoodsHandover[];
+        history: OrderHistoryEvent[];
+        salesOrderVerification?: SalesOrderVerificationSummary;
+      };
+    }>(`/orders/${encodeURIComponent(orderId)}`);
+    return {
+      ...res.data.data,
+      inspections: res.data.data.inspections.map(normalizeApiInspection),
+    };
+  }
+
   await simulateDelay(100);
   const order = ordersState.find((o) => o.id === orderId);
   if (!order) return null;
+
+  const so = salesOrdersState.find(
+    (s) => s.salesOrderRef === order.salesOrderRef,
+  );
+  const salesOrderVerification: SalesOrderVerificationSummary | undefined = so
+    ? {
+        salesOrderRef: so.salesOrderRef,
+        salesStatus: so.salesStatus ?? 'Confirmed',
+        verificationStatus: so.verificationStatus ?? 'Pending Verification',
+        verifiedBy: so.verifiedBy,
+        verifiedAt: so.verifiedAt,
+        verificationRemarks: so.verificationRemarks,
+      }
+    : undefined;
 
   return {
     order: { ...order },
@@ -344,6 +781,7 @@ export async function fetchProductionOrderDetails(orderId: string): Promise<{
     issues: issuesState.filter((i) => i.orderId === orderId),
     handovers: handoversState.filter((h) => h.orderId === orderId),
     history: historyState.filter((h) => h.orderId === orderId),
+    salesOrderVerification,
   };
 }
 
@@ -362,6 +800,14 @@ export async function createManualProductionOrder(
   payload: CreateManualOrderPayload,
   createdBy: string,
 ): Promise<ProductionOrder> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: ProductionOrder }>(
+      '/orders/manual',
+      payload,
+    );
+    return res.data.data;
+  }
+
   await simulateDelay(180);
 
   if (payload.targetQty <= 0 || !Number.isInteger(payload.targetQty)) {
@@ -378,9 +824,20 @@ export async function createManualProductionOrder(
     throw new Error('Selected product reference was not found.');
   }
 
-  const salesOrder = SHARED_SALES_ORDERS.find(
+  const salesOrder = salesOrdersState.find(
     (so) => so.salesOrderRef === payload.salesOrderRef,
   );
+  if (!salesOrder) {
+    throw new Error('Confirmed Sales Order was not found in Sales & CRM references.');
+  }
+  if (salesOrder.verificationStatus !== 'Verified') {
+    throw new Error(
+      `Sales Order '${salesOrder.salesOrderRef}' has status '${salesOrder.verificationStatus ?? 'Pending Verification'}' and must be Verified before releasing a production order.`,
+    );
+  }
+  if (salesOrder.salesStatus === 'Confirmed') {
+    salesOrder.salesStatus = 'In Production';
+  }
 
   const id = `ord-${Date.now()}`;
   const orderNumber = nextSequenceCode('PO-2026', 101 + ordersState.length);
@@ -389,7 +846,7 @@ export async function createManualProductionOrder(
     id,
     orderNumber,
     salesOrderRef: payload.salesOrderRef,
-    customerName: salesOrder?.customerName ?? 'Manual Customer Reference',
+    customerName: salesOrder.customerName,
     productCode: product.productCode,
     productName: product.productName,
     uom: product.uom,
@@ -416,7 +873,6 @@ export async function createManualProductionOrder(
 
   ordersState = [newOrder, ...ordersState];
 
-  // Attach routing operations if a matching active Routing Master exists, else standard machining op
   const matchingRouting = routingMastersState.find(
     (r) => r.productCode === product.productCode && r.status === 'Active',
   );
@@ -489,6 +945,14 @@ export async function submitMaterialRequestToScm(
   requestedQty: number,
   requestedBy: string,
 ): Promise<OrderMaterialItem> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: OrderMaterialItem }>(
+      `/orders/${encodeURIComponent(orderId)}/materials/${encodeURIComponent(materialId)}/requests`,
+      { requestedQty },
+    );
+    return res.data.data;
+  }
+
   await simulateDelay(150);
   if (requestedQty <= 0) {
     throw new Error('Requested quantity must be greater than zero.');
@@ -523,6 +987,18 @@ export async function submitMaterialRequestToScm(
 /* ========================= PRODUCTION EXECUTION ========================== */
 
 export async function fetchExecutionWorkspaceData() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        orders: ProductionOrder[];
+        operations: OrderOperation[];
+        history: OrderHistoryEvent[];
+        downtimeReasons: DowntimeReasonMaster[];
+      };
+    }>('/execution/workspace');
+    return res.data.data;
+  }
+
   await simulateDelay(100);
   return {
     orders: [...ordersState],
@@ -539,6 +1015,18 @@ export async function transitionOperationStatus(params: {
   remarks: string;
   updatedBy: string;
 }): Promise<OrderOperation> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: OrderOperation }>(
+      `/execution/operations/${encodeURIComponent(params.operationId)}/transition`,
+      {
+        action: params.action,
+        reason: params.reason,
+        remarks: params.remarks,
+      },
+    );
+    return res.data.data;
+  }
+
   await simulateDelay(150);
 
   const op = operationsState.find((item) => item.id === params.operationId);
@@ -548,14 +1036,13 @@ export async function transitionOperationStatus(params: {
   if (!order) throw new Error('Parent production order could not be found.');
 
   const orderOps = operationsState
-    .filter((item) => item.orderId === order.id)
+    .filter((o) => o.orderId === order.id)
     .sort((a, b) => a.sequence - b.sequence);
   const opSummaries = computeSequentialOperationSummaries(
     order.targetQty,
     orderOps,
   );
-  const opIndex = opSummaries.findIndex((s) => s.operation.id === op.id);
-  const currentSummary = opSummaries[opIndex];
+  const currentSummary = opSummaries.find((s) => s.operation.id === op.id);
 
   const prevStatus = op.status;
   let nextStatus: OperationStatus = prevStatus;
@@ -563,48 +1050,43 @@ export async function transitionOperationStatus(params: {
 
   if (params.action === 'START') {
     if (prevStatus !== 'Not Started') {
-      throw new Error('Only steps in "Not Started" status can be started.');
-    }
-    if (opIndex > 0 && currentSummary.eligibleInputQty <= 0) {
-      const prevOpName = opSummaries[opIndex - 1].operation.operationName;
-      throw new Error(
-        `Cannot start ${op.operationName} yet: 0 units have completed ${prevOpName}.`,
-      );
+      throw new Error('Only steps not yet started can be started.');
     }
     nextStatus = 'In Progress';
     actionLabel = 'Work Started';
   } else if (params.action === 'PAUSE') {
     if (prevStatus !== 'In Progress') {
-      throw new Error('Only an "In Progress" work step can be paused.');
+      throw new Error('Only in-progress work can be paused.');
     }
-    if (!params.reason?.trim()) {
-      throw new Error('Please select why work is being paused.');
+    if (!params.reason?.trim() || !params.remarks.trim()) {
+      throw new Error('Please choose a reason and enter brief notes to pause work.');
     }
     nextStatus = 'Paused';
-    op.pauseReason = params.reason.trim();
-    actionLabel = `Work Paused (${op.pauseReason})`;
+    op.pauseReason = params.reason;
+    actionLabel = `Work Paused (${params.reason})`;
   } else if (params.action === 'RESUME') {
     if (prevStatus !== 'Paused') {
-      throw new Error('Only a "Paused" work step can be continued.');
+      throw new Error('Only paused work can be resumed.');
     }
     nextStatus = 'In Progress';
     op.pauseReason = undefined;
-    actionLabel = 'Work Continued';
+    actionLabel = 'Work Resumed';
   } else if (params.action === 'COMPLETE') {
-    if (prevStatus !== 'In Progress') {
-      throw new Error('Work step must be "In Progress" before finishing.');
+    if (prevStatus !== 'In Progress' && prevStatus !== 'Paused') {
+      throw new Error('Only in-progress or paused steps can be completed.');
     }
-    if (currentSummary.remainingInStep > 0) {
+    if ((currentSummary?.eligibleInputQty ?? 0) < order.targetQty) {
       throw new Error(
-        `Cannot finish ${op.operationName}: ${currentSummary.remainingInStep} eligible unit(s) are still unprocessed.`,
+        `Complete earlier steps up to ${order.targetQty} units before finishing this step.`,
       );
     }
     if (op.producedQty < order.targetQty) {
       throw new Error(
-        `Cannot finish ${op.operationName} yet: only ${op.producedQty} of ${order.targetQty} order units have reached this step.`,
+        `Step units (${op.producedQty}) have not reached ${order.targetQty} ${order.uom} yet.`,
       );
     }
     nextStatus = 'Completed';
+    op.pauseReason = undefined;
     actionLabel = 'Step Finished';
   }
 
@@ -626,9 +1108,7 @@ export async function transitionOperationStatus(params: {
       newStatus: nextStatus,
       updatedBy: params.updatedBy,
       timestamp: op.lastUpdatedAt,
-      remarks:
-        params.remarks.trim() ||
-        `${actionLabel} for ${op.operationName} (${op.workCentreName}).`,
+      remarks: params.remarks.trim() || `${actionLabel} on ${op.operationName}.`,
     },
     ...historyState,
   ];
@@ -644,6 +1124,21 @@ export async function recordOperationOutput(params: {
   timestamp: string;
   updatedBy: string;
 }): Promise<OrderOperation> {
+  if (!USE_MOCK_STORE) {
+    const workerSuffix = params.workerName?.trim()
+      ? ` (Worker: ${params.workerName.trim()})`
+      : '';
+    const res = await apiClient.post<{ data: OrderOperation }>(
+      `/execution/operations/${encodeURIComponent(params.operationId)}/output`,
+      {
+        outputQty: params.outputQty,
+        remarks: `${params.remarks.trim()}${workerSuffix}`.trim(),
+        timestamp: params.timestamp,
+      },
+    );
+    return res.data.data;
+  }
+
   await simulateDelay(160);
 
   const op = operationsState.find((item) => item.id === params.operationId);
@@ -666,7 +1161,8 @@ export async function recordOperationOutput(params: {
     orderOps,
   );
   const summary = opSummaries.find((s) => s.operation.id === op.id);
-  const remainingInStep = summary?.remainingInStep ?? Math.max(0, op.targetQty - op.producedQty);
+  const remainingInStep =
+    summary?.remainingInStep ?? Math.max(0, op.targetQty - op.producedQty);
 
   if (params.outputQty > remainingInStep) {
     throw new Error(
@@ -712,6 +1208,44 @@ export async function finishProductionOrder(
   orderId: string,
   finishedBy: string,
 ): Promise<ProductionOrder> {
+  if (!USE_MOCK_STORE) {
+    const details = await fetchProductionOrderDetails(orderId);
+    if (!details) throw new Error('Production Order not found.');
+    const { order, operations } = details;
+    if (order.status === 'Completed') {
+      throw new Error('Production is already finished for this order.');
+    }
+    const sortedOps = [...operations].sort((a, b) => a.sequence - b.sequence);
+    const unfinished = sortedOps.filter((op) => op.producedQty < order.targetQty);
+    if (order.producedQty < order.targetQty || unfinished.length > 0) {
+      throw new Error(
+        `Cannot finish production yet: ${Math.max(0, order.targetQty - order.producedQty)} ${order.uom} still remaining to complete all steps.`,
+      );
+    }
+
+    for (const op of sortedOps) {
+      if (op.status !== 'Completed') {
+        if (op.status === 'Paused') {
+          await transitionOperationStatus({
+            operationId: op.id,
+            action: 'RESUME',
+            remarks: 'Resuming to finalize order completion.',
+            updatedBy: finishedBy,
+          });
+        }
+        await transitionOperationStatus({
+          operationId: op.id,
+          action: 'COMPLETE',
+          remarks: `Finished production (${order.producedQty}/${order.targetQty} ${order.uom}).`,
+          updatedBy: finishedBy,
+        });
+      }
+    }
+
+    const updated = await fetchProductionOrderDetails(orderId);
+    return updated?.order ?? order;
+  }
+
   await simulateDelay(160);
   const order = ordersState.find((o) => o.id === orderId);
   if (!order) throw new Error('Production Order not found.');
@@ -765,6 +1299,22 @@ export async function finishProductionOrder(
 /* =========================== QUALITY & REWORK ============================ */
 
 export async function fetchQualityWorkspaceData() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        inspections: QualityInspection[];
+        orders: ProductionOrder[];
+        operations: OrderOperation[];
+        qualityParameters: QualityParameterMaster[];
+        defectReasons: DefectReasonMaster[];
+      };
+    }>('/quality/workspace');
+    return {
+      ...res.data.data,
+      inspections: res.data.data.inspections.map(normalizeApiInspection),
+    };
+  }
+
   await simulateDelay(100);
   return {
     inspections: [...inspectionsState],
@@ -788,6 +1338,25 @@ export async function createQualityInspection(params: {
   inspector: string;
   inspectionDate: string;
 }): Promise<QualityInspection> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: QualityInspection }>(
+      '/quality/inspections',
+      {
+        orderId: params.orderId,
+        operationCode: params.operationCode,
+        parameterSummary: params.parameterSummary,
+        inspectedQty: params.inspectedQty,
+        acceptedQty: params.acceptedQty,
+        rejectedQty: params.rejectedQty,
+        reworkQty: params.reworkQty,
+        defectCategory: params.defectCategory,
+        remarks: params.remarks,
+        inspectionDate: params.inspectionDate,
+      },
+    );
+    return normalizeApiInspection(res.data.data);
+  }
+
   await simulateDelay(160);
 
   if (params.inspectedQty <= 0 || !Number.isInteger(params.inspectedQty)) {
@@ -823,33 +1392,31 @@ export async function createQualityInspection(params: {
     orderOps,
     existingInspections,
   );
+
   if (params.inspectedQty > orderSnap.awaitingFirstInspection) {
     throw new Error(
-      `Cannot check ${params.inspectedQty} units: only ${orderSnap.awaitingFirstInspection} completed unit(s) are awaiting inspection.`,
+      `Units Checked (${params.inspectedQty}) cannot exceed units awaiting Quality Check (${orderSnap.awaitingFirstInspection}).`,
     );
   }
 
-  const op = operationsState.find(
-    (o) => o.orderId === order.id && o.operationCode === params.operationCode,
-  );
+  const op = orderOps.find((o) => o.operationCode === params.operationCode);
+
+  const status: InspectionStatus =
+    params.rejectedQty === 0
+      ? 'Passed'
+      : params.acceptedQty > 0
+        ? 'Partial Hold'
+        : 'Rejected';
+
+  const reworkStatus: ReworkStatus =
+    params.reworkQty > 0 ? 'Pending Rework' : 'None';
 
   const inspectionNumber = nextSequenceCode(
     'QC-2026',
     101 + inspectionsState.length,
   );
 
-  const status =
-    params.rejectedQty === 0
-      ? 'Passed'
-      : params.acceptedQty === 0
-        ? 'Rejected'
-        : 'Partial Hold';
-
-  const reworkStatus: ReworkStatus =
-    params.reworkQty > 0 ? 'Pending Rework' : 'None';
-
   const ts = nowTimestamp();
-
   const record: QualityInspection = {
     id: `qi-${Date.now()}`,
     inspectionNumber,
@@ -859,23 +1426,19 @@ export async function createQualityInspection(params: {
     productName: order.productName,
     operationCode: params.operationCode,
     operationName: op?.operationName ?? params.operationCode,
-    parameterSummary: params.parameterSummary,
+    parameterSummary: params.parameterSummary.trim() || 'Quality Check',
     inspectedQty: params.inspectedQty,
     acceptedQty: params.acceptedQty,
     rejectedQty: params.rejectedQty,
     originalRejectedQty: params.rejectedQty,
     reworkQty: params.reworkQty,
     repairedQty: 0,
-    defectCategory: params.defectCategory || 'None',
+    defectCategory: params.rejectedQty > 0 ? params.defectCategory : 'None',
     remarks: params.remarks.trim(),
     inspector: params.inspector,
     inspectionDate: params.inspectionDate,
     status,
     reworkStatus,
-    reworkRemarks:
-      params.reworkQty > 0
-        ? `Marked ${params.reworkQty} failed units for repair.`
-        : undefined,
     reworkHistory:
       params.reworkQty > 0
         ? [
@@ -883,7 +1446,7 @@ export async function createQualityInspection(params: {
               id: `rh-${Date.now()}`,
               action: 'Marked for Repair',
               statusAfter: 'Pending Rework',
-              notes: `${params.reworkQty} units marked for repair: ${params.remarks.trim()}`,
+              notes: `${params.reworkQty} failed units sent for repair.`,
               performedBy: params.inspector,
               timestamp: ts,
             },
@@ -899,13 +1462,14 @@ export async function createQualityInspection(params: {
       id: `hist-${Date.now()}`,
       orderId: order.id,
       orderNumber: order.orderNumber,
-      operationCode: record.operationCode,
+      operationCode: params.operationCode,
       operationName: record.operationName,
-      action: 'Quality Inspection Recorded',
+      action: `Quality Check (${inspectionNumber})`,
+      newStatus: status,
       quantityUpdated: params.inspectedQty,
       updatedBy: params.inspector,
-      timestamp: nowTimestamp(),
-      remarks: `${inspectionNumber}: ${params.acceptedQty} accepted, ${params.rejectedQty} rejected (${params.reworkQty} rework).`,
+      timestamp: ts,
+      remarks: `${params.acceptedQty} passed, ${params.rejectedQty} failed (${params.reworkQty} marked for repair).`,
     },
     ...historyState,
   ];
@@ -919,6 +1483,26 @@ export async function updateReworkAndReinspect(params: {
   reworkRemarks: string;
   reinspectedBy: string;
 }): Promise<QualityInspection> {
+  if (!USE_MOCK_STORE) {
+    const apiStatus =
+      params.reworkStatus === 'Repair Completed'
+        ? 'In Rework'
+        : params.reworkStatus;
+    const apiRemarks =
+      params.reworkStatus === 'Repair Completed'
+        ? `${REPAIR_COMPLETED_PREFIX}${params.reworkRemarks.trim()}`
+        : params.reworkRemarks;
+
+    const res = await apiClient.patch<{ data: QualityInspection }>(
+      `/quality/inspections/${encodeURIComponent(params.inspectionId)}/rework`,
+      {
+        reworkStatus: apiStatus,
+        reworkRemarks: apiRemarks,
+      },
+    );
+    return normalizeApiInspection(res.data.data);
+  }
+
   await simulateDelay(150);
 
   const inspection = inspectionsState.find((q) => q.id === params.inspectionId);
@@ -927,7 +1511,6 @@ export async function updateReworkAndReinspect(params: {
     throw new Error('Please enter repair or inspection notes.');
   }
 
-  // Enforce separation: Check Again (reinspection) requires Repair Completed first
   if (
     (params.reworkStatus === 'Reinspected - Accepted' ||
       params.reworkStatus === 'Reinspected - Scrapped') &&
@@ -947,7 +1530,6 @@ export async function updateReworkAndReinspect(params: {
   let actionLabel = `Repair Status Updated (${params.reworkStatus})`;
 
   if (params.reworkStatus === 'Repair Completed') {
-    // IMPORTANT: Never automatically accept when repair is completed
     inspection.repairedBy = params.reinspectedBy;
     inspection.repairCompletedAt = ts;
     inspection.repairedQty = inspection.reworkQty;
@@ -956,25 +1538,23 @@ export async function updateReworkAndReinspect(params: {
     params.reworkStatus === 'Reinspected - Accepted' ||
     params.reworkStatus === 'Reinspected - Scrapped'
   ) {
-    inspection.status = 'Reinspected';
     inspection.reinspectedBy = params.reinspectedBy;
     inspection.reinspectionDate = REFERENCE_TODAY;
+    inspection.status = 'Reinspected';
     actionLabel =
       params.reworkStatus === 'Reinspected - Accepted'
-        ? 'Check Again: Passed Quality Check'
-        : 'Check Again: Rejected / Scrapped';
+        ? 'Check Again Passed (Accepted)'
+        : 'Check Again Failed (Scrapped)';
 
-    const resolvedRepairQty = inspection.reworkQty;
     if (params.reworkStatus === 'Reinspected - Accepted') {
-      // Move repaired units from rejectedQty -> acceptedQty without double-counting
-      inspection.acceptedQty += resolvedRepairQty;
-      inspection.rejectedQty = Math.max(0, inspection.rejectedQty - resolvedRepairQty);
+      inspection.acceptedQty += inspection.reworkQty;
+      inspection.rejectedQty = Math.max(
+        0,
+        inspection.rejectedQty - inspection.reworkQty,
+      );
     }
-    inspection.reworkQty = 0;
-
-    if (order) {
-      recalculateOrderAggregates(order.id);
-    }
+  } else if (params.reworkStatus === 'In Rework') {
+    actionLabel = 'Repair Started';
   }
 
   inspection.reworkHistory = [
@@ -990,6 +1570,7 @@ export async function updateReworkAndReinspect(params: {
   ];
 
   if (order) {
+    recalculateOrderAggregates(order.id);
     historyState = [
       {
         id: `hist-${Date.now()}`,
@@ -997,7 +1578,9 @@ export async function updateReworkAndReinspect(params: {
         orderNumber: order.orderNumber,
         operationCode: inspection.operationCode,
         operationName: inspection.operationName,
-        action: actionLabel,
+        action: `${actionLabel} (${inspection.inspectionNumber})`,
+        newStatus: params.reworkStatus,
+        quantityUpdated: inspection.reworkQty,
         updatedBy: params.reinspectedBy,
         timestamp: ts,
         remarks: params.reworkRemarks.trim(),
@@ -1017,6 +1600,18 @@ export async function fetchProductionIssues(): Promise<{
   operations: OrderOperation[];
   downtimeReasons: DowntimeReasonMaster[];
 }> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        issues: ProductionIssue[];
+        orders: ProductionOrder[];
+        operations: OrderOperation[];
+        downtimeReasons: DowntimeReasonMaster[];
+      };
+    }>('/issues/workspace');
+    return res.data.data;
+  }
+
   await simulateDelay(100);
   return {
     issues: [...issuesState],
@@ -1036,6 +1631,19 @@ export async function createProductionIssue(params: {
   assignedOwner: string;
   reportedBy: string;
 }): Promise<ProductionIssue> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: ProductionIssue }>('/issues', {
+      orderId: params.orderId,
+      operationCode: params.operationCode,
+      category: params.category,
+      downtimeReason: params.downtimeReason,
+      description: params.description,
+      impact: params.impact,
+      assignedOwner: params.assignedOwner,
+    });
+    return res.data.data;
+  }
+
   await simulateDelay(150);
 
   if (!params.description.trim()) {
@@ -1078,12 +1686,13 @@ export async function createProductionIssue(params: {
       id: `hist-${Date.now()}`,
       orderId: order.id,
       orderNumber: order.orderNumber,
-      operationCode: issue.operationCode,
+      operationCode: params.operationCode,
       operationName: issue.operationName,
       action: `Issue Reported (${issueNumber})`,
+      newStatus: 'Open',
       updatedBy: params.reportedBy,
       timestamp: issue.reportedAt,
-      remarks: `${params.category} · ${params.impact}: ${params.description.trim()}`,
+      remarks: `${params.category} [${params.impact}] — ${params.description.trim()}`,
     },
     ...historyState,
   ];
@@ -1097,6 +1706,17 @@ export async function updateProductionIssueStatus(params: {
   resolutionRemarks?: string;
   updatedBy: string;
 }): Promise<ProductionIssue> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.patch<{ data: ProductionIssue }>(
+      `/issues/${encodeURIComponent(params.issueId)}/status`,
+      {
+        status: params.status,
+        resolutionRemarks: params.resolutionRemarks,
+      },
+    );
+    return res.data.data;
+  }
+
   await simulateDelay(140);
 
   const issue = issuesState.find((i) => i.id === params.issueId);
@@ -1140,6 +1760,16 @@ export async function updateProductionIssueStatus(params: {
 /* ======================== FINISHED GOODS HANDOVER ======================== */
 
 export async function fetchHandoverWorkspaceData() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        handovers: FinishedGoodsHandover[];
+        orders: ProductionOrder[];
+      };
+    }>('/handover/workspace');
+    return res.data.data;
+  }
+
   await simulateDelay(100);
   return {
     handovers: [...handoversState],
@@ -1153,6 +1783,18 @@ export async function submitFinishedGoodsHandover(params: {
   remarks: string;
   submittedBy: string;
 }): Promise<FinishedGoodsHandover> {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.post<{ data: FinishedGoodsHandover }>(
+      '/handover',
+      {
+        orderId: params.orderId,
+        handoverQty: params.handoverQty,
+        remarks: params.remarks,
+      },
+    );
+    return res.data.data;
+  }
+
   await simulateDelay(170);
 
   if (!Number.isInteger(params.handoverQty) || params.handoverQty <= 0) {
@@ -1216,6 +1858,21 @@ export async function submitFinishedGoodsHandover(params: {
 /* ========================== PRODUCTION MASTERS =========================== */
 
 export async function fetchAllProductionMasters() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        operations: OperationMaster[];
+        workCentres: WorkCentreMaster[];
+        routings: RoutingMaster[];
+        qualityParameters: QualityParameterMaster[];
+        defectReasons: DefectReasonMaster[];
+        downtimeReasons: DowntimeReasonMaster[];
+        sharedProducts: SharedProductReference[];
+      };
+    }>('/masters');
+    return res.data.data;
+  }
+
   await simulateDelay(90);
   return {
     operations: [...operationMastersState],
@@ -1228,9 +1885,29 @@ export async function fetchAllProductionMasters() {
   };
 }
 
+async function saveMasterApi<T extends { id: string }>(
+  endpoint: string,
+  id: string | undefined,
+  body: unknown,
+): Promise<T> {
+  const res = id
+    ? await apiClient.put<{ data: T }>(`${endpoint}/${id}`, body)
+    : await apiClient.post<{ data: T }>(endpoint, body);
+  return res.data.data;
+}
+
 export async function saveOperationMaster(
   item: Omit<OperationMaster, 'id'> & { id?: string },
 ): Promise<OperationMaster> {
+  if (!USE_MOCK_STORE) {
+    return saveMasterApi<OperationMaster>('/masters/operations', item.id, {
+      code: item.code,
+      name: item.name,
+      description: item.description,
+      status: item.status,
+    });
+  }
+
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Operation Code and Name are required.');
@@ -1249,6 +1926,16 @@ export async function saveOperationMaster(
 export async function saveWorkCentreMaster(
   item: Omit<WorkCentreMaster, 'id'> & { id?: string },
 ): Promise<WorkCentreMaster> {
+  if (!USE_MOCK_STORE) {
+    return saveMasterApi<WorkCentreMaster>('/masters/work-centres', item.id, {
+      code: item.code,
+      name: item.name,
+      location: item.location,
+      description: item.description,
+      status: item.status,
+    });
+  }
+
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Work Centre Code and Name are required.');
@@ -1267,6 +1954,20 @@ export async function saveWorkCentreMaster(
 export async function saveRoutingMaster(
   item: Omit<RoutingMaster, 'id'> & { id?: string },
 ): Promise<RoutingMaster> {
+  if (!USE_MOCK_STORE) {
+    return saveMasterApi<RoutingMaster>('/masters/routings', item.id, {
+      code: item.code,
+      productCode: item.productCode,
+      name: item.name,
+      status: item.status,
+      steps: item.steps.map((s) => ({
+        sequence: s.sequence,
+        operationCode: s.operationCode,
+        workCentreCode: s.workCentreCode,
+      })),
+    });
+  }
+
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim() || item.steps.length === 0) {
     throw new Error(
@@ -1287,6 +1988,21 @@ export async function saveRoutingMaster(
 export async function saveQualityParameterMaster(
   item: Omit<QualityParameterMaster, 'id'> & { id?: string },
 ): Promise<QualityParameterMaster> {
+  if (!USE_MOCK_STORE) {
+    return saveMasterApi<QualityParameterMaster>(
+      '/masters/quality-parameters',
+      item.id,
+      {
+        code: item.code,
+        name: item.name,
+        applicableTo: item.applicableTo,
+        inspectionCriteria: item.inspectionCriteria,
+        acceptanceCriteria: item.acceptanceCriteria,
+        status: item.status,
+      },
+    );
+  }
+
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Parameter Code and Name are required.');
@@ -1305,6 +2021,19 @@ export async function saveQualityParameterMaster(
 export async function saveDefectReasonMaster(
   item: Omit<DefectReasonMaster, 'id'> & { id?: string },
 ): Promise<DefectReasonMaster> {
+  if (!USE_MOCK_STORE) {
+    return saveMasterApi<DefectReasonMaster>(
+      '/masters/defect-reasons',
+      item.id,
+      {
+        code: item.code,
+        name: item.name,
+        description: item.description,
+        status: item.status,
+      },
+    );
+  }
+
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Reason Code and Name are required.');
@@ -1323,6 +2052,20 @@ export async function saveDefectReasonMaster(
 export async function saveDowntimeReasonMaster(
   item: Omit<DowntimeReasonMaster, 'id'> & { id?: string },
 ): Promise<DowntimeReasonMaster> {
+  if (!USE_MOCK_STORE) {
+    return saveMasterApi<DowntimeReasonMaster>(
+      '/masters/downtime-reasons',
+      item.id,
+      {
+        code: item.code,
+        name: item.name,
+        category: item.category,
+        description: item.description,
+        status: item.status,
+      },
+    );
+  }
+
   await simulateDelay(120);
   if (!item.code.trim() || !item.name.trim()) {
     throw new Error('Code and Name are required.');
@@ -1349,6 +2092,14 @@ export async function toggleMasterStatus(
   id: string,
   nextStatus: MasterStatus,
 ): Promise<void> {
+  if (!USE_MOCK_STORE) {
+    await apiClient.patch(
+      `/masters/${encodeURIComponent(masterType)}/${encodeURIComponent(id)}/status`,
+      { status: nextStatus },
+    );
+    return;
+  }
+
   await simulateDelay(100);
   const toggle = <T extends { id: string; status: MasterStatus }>(list: T[]): T[] =>
     list.map((item) => (item.id === id ? { ...item, status: nextStatus } : item));
@@ -1364,6 +2115,22 @@ export async function toggleMasterStatus(
 /* =========================== REPORTS WORKSPACE =========================== */
 
 export async function fetchReportsDataset() {
+  if (!USE_MOCK_STORE) {
+    const res = await apiClient.get<{
+      data: {
+        orders: ProductionOrder[];
+        dailyTrend: typeof INITIAL_OUTPUT_TREND;
+        inspections: QualityInspection[];
+        issues: ProductionIssue[];
+        handovers: FinishedGoodsHandover[];
+      };
+    }>('/reports/dataset');
+    return {
+      ...res.data.data,
+      inspections: res.data.data.inspections.map(normalizeApiInspection),
+    };
+  }
+
   await simulateDelay(110);
   return {
     orders: [...ordersState],

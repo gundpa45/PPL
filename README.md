@@ -38,7 +38,7 @@ PPL/
 ├── .env.local                      Neon-managed DATABASE_URL / DATABASE_URL_UNPOOLED (gitignored)
 ├── docs/                           Detailed architecture, database, and API documentation
 ├── backend/
-│   ├── migrations/                 Ordered, checksum-verified SQL migrations (001..006)
+│   ├── migrations/                 Ordered, checksum-verified SQL migrations (001..007)
 │   ├── scripts/                    migrate.ts, seed.ts, db-reset.ts
 │   ├── src/
 │   │   ├── config/                 Zod env loader & domain constants
@@ -145,7 +145,7 @@ flowchart LR
 ```
 
 1. **Production Masters (`/masters/*`)** — Production Manager configures Operation, Work Centre, Routing/Process, Quality Parameter, Defect Reason, and Status/Downtime Reason masters.
-2. **Production Orders (`/orders`, `/orders/:orderId`)** — View Planning-released orders or release controlled **Manual** orders linked to confirmed Sales Orders and read-only Approved BOMs; view SCM material readiness and submit material requests to SCM.
+2. **Sales Order Verification & Production Orders (`/orders`, `/orders?tab=verification`, `/orders/:orderId`)** — Production Manager/Supervisor reviews Confirmed Sales Orders pushed from **Sales & CRM** (`Pending Verification`), inspects Engineering BOM, Routing, and SCM material feasibility, and marks each order **Verified** (unlocking Production Order release), **Clarification Requested**, or **Rejected**. Verified orders or Planning-released orders can then enter `/orders/:orderId` to track SCM material requests.
 3. **Production Execution (`/execution`)** — Supervisor/Manager starts, pauses (with downtime reason), resumes, and completes operations; Operators/Supervisors log produced quantities (`Remaining = Target - Produced`).
 4. **Quality & Rework (`/quality`)** — Quality Inspector records inspections (`Accepted + Rejected <= Inspected`), assigns defect categories, and drives rework items through `Pending Rework -> In Rework -> Reinspected (Accepted/Scrapped)`.
 5. **Production Issues (`/issues`)** — Any shop floor user reports issues/downtime; Supervisor/Manager tracks (`In Progress`) and resolves (`Resolved` with mandatory resolution remarks).
@@ -159,7 +159,7 @@ flowchart LR
 | Permission | Production Manager | Production Supervisor | Operator | Quality Inspector |
 | --- | :---: | :---: | :---: | :---: |
 | `dashboard:view`, `orders:view`, `quality:view`, `issues:view`, `issues:report` | Yes | Yes | Yes | Yes |
-| `orders:create_manual` | Yes | Yes | — | — |
+| `orders:verify_sales`, `orders:create_manual` | Yes | Yes | — | — |
 | `execution:view`, `execution:record_output` | Yes | Yes | Yes | — |
 | `execution:start_pause_resume`, `execution:complete_operation` | Yes | Yes | — | — |
 | `quality:inspect`, `quality:rework` | — | — | — | Yes |
@@ -170,3 +170,35 @@ flowchart LR
 | `masters:manage` | Yes | — | — | — |
 
 See [docs/API_REFERENCE.md](./docs/API_REFERENCE.md) for the exact endpoint-to-permission mapping.
+
+---
+
+## Deployment (Vercel Frontend + Render Backend + Neon Postgres)
+
+The repository is configured for split deployment while keeping local development (`http://localhost:5173` + `http://localhost:4000`) unchanged:
+
+### 1. Database Isolation (Keep Ongoing Development Safe)
+- Keep your Neon `production` branch dedicated to deployed traffic.
+- Create an isolated branch for ongoing feature development via Neon CLI:
+  ```powershell
+  neon checkout dev
+  ```
+- Keep local [backend/.env](./backend/.env) and [frontend/.env](./frontend/.env) pointed only to your dev branch and `http://localhost:*`.
+
+### 2. Deploy Backend to Render
+- Blueprint included at [render.yaml](./render.yaml) (`rootDir: backend`, `buildCommand: npm ci --include=dev && npm run build`, `startCommand: npm run db:migrate:prod && npm run start`, `healthCheckPath: /health/ready`).
+- Set the following environment variables in Render Dashboard:
+  - `DATABASE_URL` — Neon **pooled** (`-pooler`) `production` connection URL
+  - `DATABASE_URL_UNPOOLED` — Neon **direct** `production` connection URL
+  - `CORS_ORIGIN` — Exact Vercel URL(s), comma-separated (e.g. `https://your-app.vercel.app`)
+  - `NODE_ENV=production`, `TRUST_PROXY=true`, `COOKIE_SAME_SITE=none`, `ALLOW_PUBLIC_REGISTRATION=false`, `ENABLE_API_DOCS=false`
+- If deploying to a fresh unseeded Neon database, run once in Render Shell (and rotate passwords immediately afterward):
+  ```bash
+  npm run db:seed:prod
+  ```
+
+### 3. Deploy Frontend to Vercel
+- Import the repository in Vercel with **Root Directory: `frontend`** ([frontend/vercel.json](./frontend/vercel.json) provides SPA fallback rewrites and security headers).
+- Set Environment Variable in Vercel Project Settings:
+  - `VITE_API_BASE_URL` = `https://<your-render-service>.onrender.com` *(origin only — do NOT append `/api/v1`)*
+- Cross-origin Vercel -> Render authentication automatically sends `X-Auth-Mode: bearer` on sign-in alongside `withCredentials: true`, so logins persist reliably across browsers even when third-party cookies are restricted.

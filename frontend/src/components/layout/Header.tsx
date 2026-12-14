@@ -4,6 +4,7 @@ import {
   Bell,
   ChevronDown,
   ChevronRight,
+  LogOut,
   Menu,
   Search,
   Shield,
@@ -80,7 +81,13 @@ export function Header({
   onSearchChange,
 }: HeaderProps) {
   const location = useLocation();
-  const { user, isDevelopmentRolePreview, switchPreviewRole } = useAuth();
+  const {
+    user,
+    isApiMode,
+    isDevelopmentRolePreview,
+    switchPreviewRole,
+    logout,
+  } = useAuth();
   const { showToast } = useToast();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -334,11 +341,22 @@ export function Header({
 
               <div className="mt-3 flex items-start gap-2 rounded-lg bg-surface-muted px-2.5 py-2 text-[11px] text-text-secondary">
                 <Shield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-deep-teal" />
-                <span>
-                  Single Production In-charge account handles daily manufacturing,
-                  quality checks, and store handovers.
-                </span>
+                <span>{ROLE_DEFINITIONS[user.role].summary}</span>
               </div>
+
+              {isApiMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    void logout();
+                  }}
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEE2E2]/40 px-3 py-2 text-xs font-semibold text-[#991B1B] transition-colors hover:bg-[#FEE2E2]/80 cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              )}
             </div>
           )}
         </div>

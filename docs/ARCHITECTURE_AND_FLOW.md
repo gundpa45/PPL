@@ -14,7 +14,7 @@ sequenceDiagram
 
   U->>A: POST /api/v1/auth/login (email, password)
   A->>DB: Verify bcrypt hash + load role_permissions
-  DB-->>A: User + role + 18-permission claims
+  DB-->>A: User + role + 19-permission claims
   A->>DB: Store SHA-256 session digest in sessions
   A-->>U: 200 OK + Set-Cookie sid (HttpOnly, SameSite=Lax)
 
@@ -38,7 +38,7 @@ sequenceDiagram
 
 | External / Sibling Module | Owned Data | Production Module Behavior |
 | --- | --- | --- |
-| **Sales & CRM** | Customers & Confirmed Sales Orders (`shared_sales_orders`) | Read-only reference when releasing orders; customer name is snapshotted onto `production_orders`. |
+| **Sales & CRM** | Customers & Confirmed Sales Orders (`shared_sales_orders`) | Confirmed orders enter Production's verification queue (`Pending Verification`); Production checks BOM/Routing/SCM feasibility and records verification status (`sales_order_verification_logs`) before releasing `production_orders`. |
 | **Engineering / Master Data** | Products, UOM, Approved BOM & BOM Materials (`shared_products`, `shared_bom_materials`) | Read-only reference; BOM ref, revision, and engineering specs are snapshotted at order release. |
 | **Supply Chain Management (SCM)** | Warehouse stock, material issues, finished-goods inventory | Production reads availability/shortages and submits `scm_material_requests` or `finished_goods_handovers`; SCM owns all inventory mutations and GRN receipts. |
 | **WPMS** | Employees, attendance, shifts | Consumed by identity/role context; Production does not duplicate HR/shift tables. |
@@ -104,3 +104,19 @@ stateDiagram-v2
 - Available quantity to hand over: `order.acceptedQty - order.handedOverQty`.
 - Submitting a handover locks the `production_orders` row `FOR UPDATE`, validates `handoverQty <= available`, creates a handover record in `Pending SCM Receipt` status, increments `order.handedOverQty`, and appends an audit history event.
 - SCM acknowledges receipt via `PATCH /api/v1/handover/:handoverId/scm-receipt` (`Partially Received` or `Received by SCM` with an `scmReceiptRef` GRN number).
+
+### E. Sales Order Verification (`/orders?tab=verification`)
+
+```mermaid
+stateDiagram-v2
+  [*] --> PendingVerification: Confirmed SO Pushed from Sales & CRM
+  PendingVerification --> Verified: Manager/Supervisor Verifies Feasibility
+  PendingVerification --> ClarificationRequested: Missing Spec / SCM Shortage Remarks
+  PendingVerification --> Rejected: Unfeasible (Remarks Required)
+  ClarificationRequested --> PendingVerification: Sales & CRM Re-submits
+  ClarificationRequested --> Verified: Resolved & Verified
+  ClarificationRequested --> Rejected: Confirmed Unfeasible
+```
+
+- Manual Production Order release (`POST /api/v1/orders/manual`) requires `shared_sales_orders.verification_status = 'Verified'` and automatically progresses `shared_sales_orders.status` from `Confirmed` to `In Production`.
+- Every verification action writes an append-only audit row in `sales_order_verification_logs` capturing BOM/Routing/SCM feasibility readiness at decision time.

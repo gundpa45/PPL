@@ -38,6 +38,30 @@ export const openApiSpec = {
     "/references": {
       get: { tags: ["References"], summary: "Get read-only Shared ERP Products and Confirmed Sales Orders" },
     },
+    "/sales-orders": {
+      get: {
+        tags: ["Sales Orders"],
+        summary: "List Sales Orders received from Sales & CRM with BOM, routing, and SCM feasibility status",
+      },
+    },
+    "/sales-orders/inbound": {
+      post: {
+        tags: ["Sales Orders"],
+        summary: "Receive or simulate a confirmed Sales Order pushed from Sales & CRM for Production verification",
+      },
+    },
+    "/sales-orders/{salesOrderRef}": {
+      get: {
+        tags: ["Sales Orders"],
+        summary: "Get Sales Order verification details, BOM material feasibility breakdown, linked orders, and audit trail",
+      },
+    },
+    "/sales-orders/{salesOrderRef}/verify": {
+      post: {
+        tags: ["Sales Orders"],
+        summary: "Verify, request clarification on, or reject a Sales Order received from Sales & CRM",
+      },
+    },
     "/orders": {
       get: { tags: ["Orders"], summary: "List, search, filter, sort, and paginate production orders" },
     },

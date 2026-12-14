@@ -70,11 +70,19 @@ Every error includes a correlation `requestId` (also returned in the `X-Request-
 | `GET` | `/references/products` | `orders:view` OR `masters:view` | Active Shared ERP Products |
 | `GET` | `/references/sales-orders` | `orders:view` OR `masters:view` | Non-cancelled Shared Sales Orders |
 
+### Sales Order Verification (`/api/v1/sales-orders`)
+| Method | Path | Required Permission | Description |
+| --- | --- | --- | --- |
+| `GET` | `/sales-orders` | `orders:view` | List incoming Confirmed Sales Orders with BOM, routing, SCM feasibility, and verification state (`?search=&verificationStatus=`) |
+| `GET` | `/sales-orders/:salesOrderRef` | `orders:view` | Full Sales Order verification view: metadata, BOM feasibility lines vs SCM stock, linked `production_orders`, and immutable verification audit logs |
+| `POST` | `/sales-orders/inbound` | `orders:verify_sales` | Receive or re-submit a Confirmed Sales Order from Sales & CRM into `Pending Verification` |
+| `POST` | `/sales-orders/:salesOrderRef/verify` | `orders:verify_sales` | Record Production verification decision (`Verified`, `Clarification Requested`, or `Rejected` with remarks) and append audit log |
+
 ### Production Orders (`/api/v1/orders`)
 | Method | Path | Required Permission | Description |
 | --- | --- | --- | --- |
 | `GET` | `/orders` | `orders:view` | List orders with `search`, `status`, `priority`, `origin`, `sortBy`, `sortDir`, `page`, `pageSize` |
-| `POST` | `/orders/manual` | `orders:create_manual` | Releases controlled Manual Production Order with routing ops, BOM materials & audit event |
+| `POST` | `/orders/manual` | `orders:create_manual` | Releases controlled Manual Production Order (enforces `verification_status = 'Verified'`) with routing ops, BOM materials & audit event; transitions `Confirmed` SO to `In Production` |
 | `GET` | `/orders/:orderId` | `orders:view` | Full order view: order, materials, operations, inspections, issues, handovers, history |
 | `POST` | `/orders/:orderId/materials/:materialId/requests` | `orders:create_manual` OR `execution:start_pause_resume` | Submits replenishment request to SCM (`SCM-REQ-NNN`) |
 

@@ -49,6 +49,12 @@ const rawEnv = {
       : undefined),
   LOG_LEVEL:
     process.env.LOG_LEVEL ?? (process.env.NODE_ENV === "test" ? "silent" : undefined),
+  ALLOW_PUBLIC_REGISTRATION:
+    process.env.ALLOW_PUBLIC_REGISTRATION ??
+    (process.env.NODE_ENV === "production" ? "false" : "true"),
+  ENABLE_API_DOCS:
+    process.env.ENABLE_API_DOCS ??
+    (process.env.NODE_ENV === "production" ? "false" : "true"),
 };
 
 const envSchema = z.object({
@@ -76,6 +82,9 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   TRUST_PROXY: booleanFlag.default(false),
   DB_SSL: booleanFlag.default(false),
+  COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
+  ALLOW_PUBLIC_REGISTRATION: booleanFlag.default(true),
+  ENABLE_API_DOCS: booleanFlag.default(true),
 });
 
 const parsed = envSchema.safeParse(rawEnv);

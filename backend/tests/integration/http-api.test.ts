@@ -41,6 +41,9 @@ describe("HTTP API Contract, Security & Error Envelope", () => {
     const spec = (await specRes.json()) as { openapi: string; paths: Record<string, unknown> };
     assert.equal(spec.openapi, "3.1.0");
     assert.ok(spec.paths["/orders/manual"]);
+    assert.ok(spec.paths["/sales-orders"]);
+    assert.ok(spec.paths["/sales-orders/inbound"]);
+    assert.ok(spec.paths["/sales-orders/{salesOrderRef}/verify"]);
     assert.ok(spec.paths["/execution/operations/{operationId}/output"]);
 
     const docsRes = await fetch(`${baseUrl}/api/v1/docs`);
@@ -52,6 +55,8 @@ describe("HTTP API Contract, Security & Error Envelope", () => {
   it("rejects unauthenticated access to protected ERP routes with 401", async () => {
     const endpoints = [
       "/api/v1/dashboard/snapshot",
+      "/api/v1/sales-orders",
+      "/api/v1/sales-orders/SO-2026-8874",
       "/api/v1/orders",
       "/api/v1/execution/workspace",
       "/api/v1/quality/workspace",
@@ -66,6 +71,28 @@ describe("HTTP API Contract, Security & Error Envelope", () => {
       const payload = (await res.json()) as { error: { code: string } };
       assert.equal(payload.error.code, "UNAUTHENTICATED");
     }
+
+    const unauthVerify = await fetch(`${baseUrl}/api/v1/sales-orders/SO-2026-8874/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: "Verified", remarks: "Check" }),
+    });
+    assert.equal(unauthVerify.status, 401);
+  });
+
+  it("allows configured CORS preflight with credentials and X-Auth-Mode header", async () => {
+    const res = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "Content-Type, Authorization, X-Auth-Mode",
+      },
+    });
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get("access-control-allow-origin"), "http://localhost:5173");
+    assert.equal(res.headers.get("access-control-allow-credentials"), "true");
+    assert.match(res.headers.get("access-control-allow-headers") || "", /X-Auth-Mode/i);
   });
 
   it("blocks disallowed browser Origin on mutating requests", async () => {

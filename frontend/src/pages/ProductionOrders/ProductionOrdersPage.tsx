@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
   ArrowUpDown,
+  ClipboardCheck,
   ClipboardList,
   Eye,
   PlayCircle,
@@ -24,7 +25,9 @@ import {
   Pagination,
   Select,
   StatusBadge,
+  Tabs,
   Textarea,
+  type TabOption,
 } from '@/components/common';
 import {
   ORDER_PRIORITY_OPTIONS,
@@ -40,6 +43,7 @@ import {
 } from '@/services/production';
 import type {
   ProductionOrder,
+  SalesOrderVerificationItem,
   SharedProductReference,
   SharedSalesOrderReference,
 } from '@/types';
@@ -49,6 +53,7 @@ import {
   formatShortDate,
   getTodayIsoDate,
 } from '@/utils/formatters';
+import { SalesOrderVerificationPanel } from './SalesOrderVerificationPanel';
 
 const manualOrderSchema = z
   .object({
@@ -71,6 +76,7 @@ const manualOrderSchema = z
 
 type ManualOrderFormValues = z.infer<typeof manualOrderSchema>;
 type SortField = 'orderNumber' | 'productName' | 'targetQty' | 'dueDate';
+type OrdersPageTab = 'orders' | 'verification';
 
 export function ProductionOrdersPage() {
   const { searchQuery: headerSearch } = useOutletContext<ProductionOutletContext>();
@@ -78,9 +84,13 @@ export function ProductionOrdersPage() {
   const { user, hasPermission } = useAuth();
   const { showToast } = useToast();
 
+  const [activeTab, setActiveTab] = useState<OrdersPageTab>(
+    searchParams.get('tab') === 'verification' ? 'verification' : 'orders',
+  );
   const [orders, setOrders] = useState<ProductionOrder[]>([]);
   const [products, setProducts] = useState<SharedProductReference[]>([]);
   const [salesOrders, setSalesOrders] = useState<SharedSalesOrderReference[]>([]);
+  const [verificationRefresh, setVerificationRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -125,6 +135,10 @@ export function ProductionOrdersPage() {
     if (paramStatus) {
       setStatusFilter(paramStatus);
     }
+    const paramTab = searchParams.get('tab');
+    if (paramTab === 'verification' || paramTab === 'orders') {
+      setActiveTab(paramTab);
+    }
   }, [searchParams]);
 
   const {
@@ -154,6 +168,17 @@ export function ProductionOrdersPage() {
   const selectedProductRef = useMemo(
     () => products.find((p) => p.productCode === watchedProductCode),
     [products, watchedProductCode],
+  );
+
+  const selectedSalesOrderRef = useMemo(
+    () => salesOrders.find((so) => so.salesOrderRef === watchedSalesOrder),
+    [salesOrders, watchedSalesOrder],
+  );
+
+  const selectedSalesOrderUnverified = Boolean(
+    selectedSalesOrderRef &&
+      selectedSalesOrderRef.verificationStatus &&
+      selectedSalesOrderRef.verificationStatus !== 'Verified',
   );
 
   useEffect(() => {
@@ -215,6 +240,8 @@ export function ProductionOrdersPage() {
     try {
       const created = await createManualProductionOrder(values, user.name);
       setOrders((prev) => [created, ...prev]);
+      setVerificationRefresh((n) => n + 1);
+      await loadOrders();
       setCreateOpen(false);
       reset();
       showToast({
@@ -233,13 +260,63 @@ export function ProductionOrdersPage() {
     }
   };
 
+  const handleTabChange = (nextTab: OrdersPageTab) => {
+    setActiveTab(nextTab);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextTab === 'verification') {
+      nextParams.set('tab', 'verification');
+    } else {
+      nextParams.delete('tab');
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const handleReleaseFromSalesOrder = (item: SalesOrderVerificationItem) => {
+    reset({
+      salesOrderRef: item.salesOrderRef,
+      productCode: item.productCode,
+      targetQty: item.orderedQty,
+      startDate: getTodayIsoDate(),
+      dueDate: item.promisedDate,
+      priority: 'Normal',
+      assignedSupervisor: user.name,
+      notes: `Released after Sales Order verification (${item.salesOrderRef}).`,
+    });
+    setCreateOpen(true);
+  };
+
   const canCreateManual = hasPermission('orders:create_manual');
+  const canVerifySalesOrders = hasPermission('orders:verify_sales');
+  const pendingVerificationCount = useMemo(
+    () =>
+      salesOrders.filter(
+        (so) =>
+          so.verificationStatus === 'Pending Verification' ||
+          so.verificationStatus === 'Clarification Requested',
+      ).length,
+    [salesOrders],
+  );
+
+  const pageTabs: TabOption<OrdersPageTab>[] = [
+    {
+      id: 'orders',
+      label: 'Production Orders',
+      count: orders.length,
+      icon: <ClipboardList className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'verification',
+      label: 'Sales Order Verification',
+      count: pendingVerificationCount,
+      icon: <ClipboardCheck className="h-3.5 w-3.5" />,
+    },
+  ];
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="My Production Orders"
-        description="Click any order to view materials, update units made, check quality, or send finished goods to Store."
+        description="Verify incoming Confirmed Sales Orders from Sales & CRM and manage released manufacturing orders."
         actions={
           canCreateManual && (
             <Button
@@ -253,7 +330,27 @@ export function ProductionOrdersPage() {
         }
       />
 
-      <MockModeNotice contextNote="Showing sample orders for this session. Open any order to see full materials, work steps, and quality details." />
+      <MockModeNotice contextNote="Showing sample orders and Sales Order verification queue for this session." />
+
+      <Tabs
+        tabs={pageTabs}
+        activeTab={activeTab}
+        onChange={handleTabChange}
+      />
+
+      {activeTab === 'verification' ? (
+        <SalesOrderVerificationPanel
+          products={products}
+          canVerify={canVerifySalesOrders}
+          canCreateManual={canCreateManual}
+          refreshSignal={verificationRefresh}
+          onVerificationChanged={() => {
+            void loadOrders();
+          }}
+          onReleaseFromSalesOrder={handleReleaseFromSalesOrder}
+        />
+      ) : (
+        <>
 
       {/* Simple Search + Status Filter */}
       <Card>
@@ -465,6 +562,8 @@ export function ProductionOrdersPage() {
           )}
         </Card>
       )}
+        </>
+      )}
 
       {/* Controlled New Manual Order Modal */}
       <Modal
@@ -486,7 +585,7 @@ export function ProductionOrdersPage() {
               variant="primary"
               type="submit"
               form="manual-order-form"
-              disabled={submitting}
+              disabled={submitting || selectedSalesOrderUnverified}
             >
               {submitting ? 'Creating...' : 'Create Order'}
             </Button>
@@ -502,11 +601,13 @@ export function ProductionOrdersPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Select
               label="Customer Sales Order"
-              placeholderOption="Select Sales Order..."
+              placeholderOption="Select Verified Sales Order..."
               required
               options={salesOrders.map((so) => ({
                 value: so.salesOrderRef,
-                label: `${so.salesOrderRef} — ${so.customerName}`,
+                label: `${so.salesOrderRef} — ${so.customerName}${
+                  so.verificationStatus ? ` (${so.verificationStatus})` : ''
+                }`,
               }))}
               error={errors.salesOrderRef?.message}
               {...register('salesOrderRef')}
@@ -523,6 +624,26 @@ export function ProductionOrdersPage() {
               {...register('productCode')}
             />
           </div>
+
+          {selectedSalesOrderUnverified && selectedSalesOrderRef && (
+            <div className="flex flex-col gap-2 rounded-lg border border-[#FDE68A] bg-[#FEF3C7]/60 px-3.5 py-2.5 text-xs text-[#92400E] sm:flex-row sm:items-center sm:justify-between">
+              <span>
+                <strong>{selectedSalesOrderRef.salesOrderRef}</strong> has verification
+                status <strong>{selectedSalesOrderRef.verificationStatus}</strong>. Verify
+                it in the Sales Order Verification tab before releasing a production order.
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setCreateOpen(false);
+                  handleTabChange('verification');
+                }}
+              >
+                Verify Now
+              </Button>
+            </div>
+          )}
 
           {selectedProductRef && (
             <div className="rounded-lg border border-border-subtle bg-surface-muted p-3 text-xs space-y-1">

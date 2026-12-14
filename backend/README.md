@@ -6,7 +6,7 @@ Industry-grade REST API built with **TypeScript (strict mode)**, **Express 5**, 
 
 ```text
 backend/
-  migrations/                     Ordered, checksum-verified SQL migrations (001..006)
+  migrations/                     Ordered, checksum-verified SQL migrations (001..007)
   scripts/
     migrate.ts                    Advisory-locked idempotent migration runner
     seed.ts                       Idempotent dev/demo ERP seed script
@@ -20,6 +20,7 @@ backend/
       auth/                       Session auth (HttpOnly cookie + Bearer), RBAC roles & permissions
       dashboard/                  KPI summary, status breakdown, output trends, live alerts
       references/                 Read-only Shared ERP Products, BOMs & Confirmed Sales Orders
+      sales-orders/               Sales Order verification queue (Sales & CRM -> Production) & audit logs
       masters/                    CRUD + activation for all 6 Production-owned masters
       orders/                     Orders list/filter/sort/paginate, manual release, SCM requests
       execution/                  Operation state machine + output entry + audit logs
@@ -86,11 +87,17 @@ Default password from `SEED_USER_PASSWORD` (defaults to `TalentEdge@2026!`):
 | `v.pawar@talentedge-erp.local` | `OPERATOR` | Manufacturing Floor |
 | `a.joshi@talentedge-erp.local` | `QUALITY_INSPECTOR` | Quality Assurance |
 
-## Verification Scripts
+## Verification & Production Scripts
 
 ```bash
 npm run typecheck
 npm run build
 npm run test:unit
 npm test
+npm run db:migrate:prod   # Runs compiled dist/scripts/migrate.js (used by Render)
+npm run db:seed:prod      # Runs compiled dist/scripts/seed.js
 ```
+
+## Production Environment Variables (Render)
+
+Set `NODE_ENV=production`, `TRUST_PROXY=true`, `COOKIE_SAME_SITE=none`, `ALLOW_PUBLIC_REGISTRATION=false`, `ENABLE_API_DOCS=false`, `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, and `CORS_ORIGIN=https://<your-frontend>.vercel.app`. See root [render.yaml](../render.yaml).

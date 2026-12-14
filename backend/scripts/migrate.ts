@@ -1,10 +1,18 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDirectPool } from "../src/db/pool.js";
 
-const migrationsDirectory = fileURLToPath(new URL("../migrations/", import.meta.url));
+function resolveMigrationsDirectory(): string {
+  const directCandidate = fileURLToPath(new URL("../migrations/", import.meta.url));
+  if (existsSync(directCandidate)) return directCandidate;
+  // When running compiled output (dist/scripts/migrate.js), migrations live two levels up
+  return fileURLToPath(new URL("../../migrations/", import.meta.url));
+}
+
+const migrationsDirectory = resolveMigrationsDirectory();
 const MIGRATION_LOCK_KEY = 88421001;
 
 function sha256(content: string): string {

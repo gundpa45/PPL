@@ -14,6 +14,7 @@ import type {
   ORDER_STATUSES,
   REPORT_TYPES,
   REWORK_STATUSES,
+  SALES_ORDER_VERIFICATION_STATUSES,
   SCM_RECEIPT_STATUSES,
 } from "../config/constants.js";
 
@@ -21,6 +22,7 @@ export type ProductionRole = (typeof ERP_ROLES)[number];
 export type ProductionPermission = (typeof ERP_PERMISSIONS)[number];
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
+export type SalesOrderVerificationStatus = (typeof SALES_ORDER_VERIFICATION_STATUSES)[number];
 export type OrderPriority = (typeof ORDER_PRIORITIES)[number];
 export type OrderOrigin = (typeof ORDER_ORIGINS)[number];
 export type MaterialReadinessState = (typeof MATERIAL_READINESS_STATES)[number];
@@ -63,6 +65,65 @@ export interface SharedSalesOrderReference {
   productCode: string;
   orderedQty: number;
   promisedDate: string;
+  salesStatus?: string;
+  verificationStatus?: SalesOrderVerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  verificationRemarks?: string;
+}
+
+export interface SalesOrderBomFeasibilityLine {
+  materialCode: string;
+  materialName: string;
+  uom: string;
+  requiredQty: number;
+  availableInScm: number;
+  shortageQty: number;
+}
+
+export interface SalesOrderVerificationItem {
+  salesOrderRef: string;
+  customerName: string;
+  productCode: string;
+  productName: string;
+  uom: string;
+  approvedBomRef: string;
+  bomRevision: string;
+  specifications: string;
+  orderedQty: number;
+  promisedDate: string;
+  salesStatus: string;
+  sourceModule: string;
+  sentToProductionAt: string;
+  verificationStatus: SalesOrderVerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  verificationRemarks?: string;
+  hasActiveProduct: boolean;
+  hasActiveRouting: boolean;
+  materialFeasibility: MaterialReadinessState;
+  allocatedProductionQty: number;
+  linkedOrdersCount: number;
+}
+
+export interface SalesOrderVerificationLog {
+  id: string;
+  salesOrderRef: string;
+  action: string;
+  previousStatus?: string;
+  newStatus: string;
+  actorName: string;
+  remarks: string;
+  timestamp: string;
+}
+
+export interface SalesOrderVerificationSummary {
+  salesOrderRef: string;
+  salesStatus: string;
+  verificationStatus: SalesOrderVerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  verificationRemarks?: string;
 }
 
 export interface OrderMaterialItem {

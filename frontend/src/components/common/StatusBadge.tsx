@@ -50,6 +50,15 @@ const STATUS_TONE_MAP: Record<string, BadgeTone> = {
   'Partially Received': 'info',
   'Received by SCM': 'success',
 
+  // Sales Order Verification (Sales & CRM -> Production)
+  'Pending Verification': 'warning',
+  Verified: 'success',
+  'Clarification Requested': 'warning',
+  Confirmed: 'navy',
+  'In Production': 'info',
+  Fulfilled: 'success',
+  Cancelled: 'danger',
+
   // Masters & Origins
   Inactive: 'neutral',
   Planning: 'navy',

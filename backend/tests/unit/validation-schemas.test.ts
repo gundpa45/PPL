@@ -5,6 +5,10 @@ import { updateIssueStatusSchema } from "../../src/features/issues/issues.valida
 import { routingMasterSchema } from "../../src/features/masters/masters.validation.js";
 import { createManualOrderSchema } from "../../src/features/orders/orders.validation.js";
 import { createInspectionSchema } from "../../src/features/quality/quality.validation.js";
+import {
+  inboundSalesOrderSchema,
+  verifySalesOrderSchema,
+} from "../../src/features/sales-orders/sales-orders.validation.js";
 
 describe("Zod Request Validation Schemas", () => {
   it("validates manual order date ordering and positive integer quantity", () => {
@@ -116,5 +120,34 @@ describe("Zod Request Validation Schemas", () => {
       status: "Active",
     });
     assert.equal(emptySteps.success, false);
+  });
+
+  it("validates inbound sales orders and verification decisions", () => {
+    const missingRemarksOnReject = verifySalesOrderSchema.safeParse({
+      decision: "Rejected",
+      remarks: "  ",
+    });
+    assert.equal(missingRemarksOnReject.success, false);
+
+    const validVerify = verifySalesOrderSchema.safeParse({
+      decision: "Verified",
+      remarks: "BOM and stock verified.",
+    });
+    assert.equal(validVerify.success, true);
+
+    const validInbound = inboundSalesOrderSchema.safeParse({
+      salesOrderRef: " so-2026-9001 ",
+      customerName: "Delta Fluidic Drives",
+      productCode: "prd-vh-a2",
+      orderedQty: "100",
+      promisedDate: "2026-12-28",
+      remarks: "Sent from Sales & CRM",
+    });
+    assert.equal(validInbound.success, true);
+    if (validInbound.success) {
+      assert.equal(validInbound.data.salesOrderRef, "SO-2026-9001");
+      assert.equal(validInbound.data.productCode, "PRD-VH-A2");
+      assert.equal(validInbound.data.orderedQty, 100);
+    }
   });
 });

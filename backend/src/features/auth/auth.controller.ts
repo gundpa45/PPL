@@ -1,15 +1,17 @@
 import type { Request, Response } from "express";
 import type { ParamsDictionary } from "express-serve-static-core";
 import { env, isProduction } from "../../config/env.js";
+import { ForbiddenError } from "../../errors/app-error.js";
 import { SESSION_COOKIE } from "./auth.middleware.js";
 import { getRolesCatalog, loginUser, logoutUser, registerUser } from "./auth.service.js";
 import type { LoginInput, RegisterInput } from "./auth.validation.js";
 
 function sessionCookieOptions() {
+  const sameSite = env.COOKIE_SAME_SITE;
   return {
     httpOnly: true,
-    secure: isProduction,
-    sameSite: "lax" as const,
+    secure: isProduction || sameSite === "none",
+    sameSite,
     path: "/api",
     maxAge: env.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
   };
@@ -27,6 +29,12 @@ export async function handleRegister(
   request: Request<ParamsDictionary, unknown, RegisterInput>,
   response: Response,
 ): Promise<void> {
+  if (!env.ALLOW_PUBLIC_REGISTRATION) {
+    throw new ForbiddenError(
+      "Public self-registration is disabled in this environment. Contact your ERP administrator.",
+      "REGISTRATION_DISABLED",
+    );
+  }
   const result = await registerUser(request.body, extractClientMeta(request));
   response.cookie(SESSION_COOKIE, result.token, sessionCookieOptions());
   const data: Record<string, unknown> = { user: result.user };

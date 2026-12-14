@@ -16,6 +16,8 @@ import type {
   ProductionIssue,
   ProductionOrder,
   QualityInspection,
+  SalesOrderVerificationStatus,
+  SalesOrderVerificationSummary,
   ScmReceiptStatus,
   InspectionStatus,
   ReworkStatus,
@@ -257,7 +259,15 @@ export async function findOrderDetailsById(orderId: string) {
   const orderRow = orderRes.rows[0];
   if (!orderRow) return null;
 
-  const [materialsRes, opsRes, inspRes, issuesRes, handoversRes, historyRes] = await Promise.all([
+  const [
+    materialsRes,
+    opsRes,
+    inspRes,
+    issuesRes,
+    handoversRes,
+    historyRes,
+    salesOrderMetaRes,
+  ] = await Promise.all([
     pool.query<Parameters<typeof mapMaterialRow>[0]>(
       `SELECT id, material_code, material_name, uom, required_qty, available_in_scm,
               reserved_qty, issued_qty, shortage_qty, pending_request_ref, issue_reference
@@ -364,6 +374,19 @@ export async function findOrderDetailsById(orderId: string) {
        ORDER BY event_timestamp DESC`,
       [orderId],
     ),
+    pool.query<{
+      sales_order_ref: string;
+      status: string;
+      verification_status: SalesOrderVerificationStatus;
+      verified_by: string | null;
+      verified_at: Date | null;
+      verification_remarks: string | null;
+    }>(
+      `SELECT sales_order_ref, status, verification_status, verified_by, verified_at, verification_remarks
+       FROM shared_sales_orders
+       WHERE sales_order_ref = $1`,
+      [orderRow.sales_order_ref],
+    ),
   ]);
 
   const order = mapOrderRow(orderRow);
@@ -442,6 +465,25 @@ export async function findOrderDetailsById(orderId: string) {
     return ho;
   });
 
+  const soMetaRow = salesOrderMetaRes.rows[0];
+  let salesOrderVerification: SalesOrderVerificationSummary | undefined;
+  if (soMetaRow) {
+    salesOrderVerification = {
+      salesOrderRef: soMetaRow.sales_order_ref,
+      salesStatus: soMetaRow.status,
+      verificationStatus: soMetaRow.verification_status,
+    };
+    if (soMetaRow.verified_by !== null) {
+      salesOrderVerification.verifiedBy = soMetaRow.verified_by;
+    }
+    if (soMetaRow.verified_at !== null) {
+      salesOrderVerification.verifiedAt = soMetaRow.verified_at.toISOString();
+    }
+    if (soMetaRow.verification_remarks !== null) {
+      salesOrderVerification.verificationRemarks = soMetaRow.verification_remarks;
+    }
+  }
+
   return {
     order,
     materials: materialsRes.rows.map(mapMaterialRow),
@@ -450,6 +492,7 @@ export async function findOrderDetailsById(orderId: string) {
     issues,
     handovers,
     history: historyRes.rows.map(mapHistoryRow),
+    ...(salesOrderVerification ? { salesOrderVerification } : {}),
   };
 }
 
@@ -462,8 +505,9 @@ export async function createManualOrder(
       sales_order_ref: string;
       customer_name: string;
       status: string;
+      verification_status: SalesOrderVerificationStatus;
     }>(
-      `SELECT sales_order_ref, customer_name, status
+      `SELECT sales_order_ref, customer_name, status, verification_status
        FROM shared_sales_orders
        WHERE sales_order_ref = $1`,
       [input.salesOrderRef],
@@ -477,6 +521,11 @@ export async function createManualOrder(
     if (salesOrder.status === "Cancelled") {
       throw new UnprocessableEntityError(
         `Sales Order '${input.salesOrderRef}' is Cancelled and cannot release production orders.`,
+      );
+    }
+    if (salesOrder.verification_status !== "Verified") {
+      throw new UnprocessableEntityError(
+        `Sales Order '${input.salesOrderRef}' has status '${salesOrder.verification_status}' and must be Verified in Production before releasing a production order.`,
       );
     }
 
@@ -629,6 +678,13 @@ export async function createManualOrder(
         ],
       );
     }
+
+    await client.query(
+      `UPDATE shared_sales_orders
+       SET status = 'In Production', updated_at = NOW()
+       WHERE sales_order_ref = $1 AND status = 'Confirmed'`,
+      [salesOrder.sales_order_ref],
+    );
 
     await appendOrderHistory(client, {
       orderId: createdOrder.id,

@@ -24,6 +24,7 @@ export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
     qualityAlertsRes,
     openIssuesRes,
     shortageMaterialsRes,
+    pendingSalesOrdersRes,
   ] = await Promise.all([
     pool.query<{ today: string }>("SELECT CURRENT_DATE::text AS today"),
     pool.query<ProductionOrderRow>(
@@ -96,6 +97,12 @@ export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
        ORDER BY om.shortage_qty DESC
        LIMIT 3`,
     ),
+    pool.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt
+       FROM shared_sales_orders
+       WHERE verification_status IN ('Pending Verification', 'Clarification Requested')
+         AND status <> 'Cancelled'`,
+    ),
   ]);
 
   const referenceDate = refDateRes.rows[0]!.today;
@@ -141,6 +148,19 @@ export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
   }));
 
   const alerts: ProductionAlert[] = [];
+
+  const pendingSalesVerificationCount = pendingSalesOrdersRes.rows[0]?.cnt ?? 0;
+  if (pendingSalesVerificationCount > 0) {
+    alerts.push({
+      id: "alt-so-verification",
+      title: "Sales Orders Awaiting Production Verification",
+      description: `${pendingSalesVerificationCount} confirmed Sales Order(s) from Sales & CRM require feasibility check and Production verification before order release.`,
+      sourceModule: "Sales & CRM",
+      severity: "warning",
+      timestamp: "Pending Review",
+      targetPath: "/orders?tab=verification",
+    });
+  }
 
   for (const ov of overdueOrders.slice(0, 2)) {
     const remaining = Math.max(0, ov.targetQty - ov.producedQty);

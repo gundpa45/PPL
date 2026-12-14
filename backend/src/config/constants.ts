@@ -9,6 +9,7 @@ export const ERP_PERMISSIONS = [
   "dashboard:view",
   "orders:view",
   "orders:create_manual",
+  "orders:verify_sales",
   "execution:view",
   "execution:start_pause_resume",
   "execution:record_output",
@@ -27,6 +28,12 @@ export const ERP_PERMISSIONS = [
 ] as const;
 
 export const ORDER_STATUSES = ["Pending", "Active", "Paused", "Delayed", "Completed"] as const;
+export const SALES_ORDER_VERIFICATION_STATUSES = [
+  "Pending Verification",
+  "Verified",
+  "Clarification Requested",
+  "Rejected",
+] as const;
 export const ORDER_PRIORITIES = ["High", "Normal", "Low"] as const;
 export const ORDER_ORIGINS = ["Planning", "Manual"] as const;
 export const MATERIAL_READINESS_STATES = ["Ready", "Partial", "Shortage"] as const;
